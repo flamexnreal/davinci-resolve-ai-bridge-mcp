@@ -34,6 +34,19 @@ async def check():
         assert any(isinstance(part, ImageContent) for part in content), converted
     with patch.object(server, '_result', return_value=json.dumps({'ok':False,'error':'offline'})):
         assert isinstance(server.timeline_frame()[0], TextContent)
+    overview = next(tool for tool in tools if tool.name == 'timeline_overview')
+    schema = getattr(overview, 'inputSchema', None) or getattr(overview, 'input_schema', None)
+    assert 'offset' in schema['properties'] and schema['properties']['max_items']['default'] == 500
+    with patch.object(server.transport, "call", return_value=({"clips": []}, "console")) as dispatch:
+        assert json.loads(server.timeline_overview())["ok"]
+        assert dispatch.call_args.args == ("timeline_overview", {"max_items": 500})
+        # An older Console worker silently ignoring offset must never pass as page two.
+        assert not json.loads(server.timeline_overview(10, 10))["ok"]
+        dispatch.return_value = ({"clips": [], "offset": 10, "next_offset": None}, "lua")
+        result = await server.mcp.call_tool("timeline_overview", {"max_items": 10, "offset": 10})
+        body = result[0] if isinstance(result, tuple) else getattr(result, "content", result)
+        assert json.loads(body[0].text)["result"]["offset"] == 10
+        assert dispatch.call_args.args == ("timeline_overview", {"max_items": 10, "offset": 10})
     marker = next(tool for tool in tools if tool.name == 'add_marker')
     schema = getattr(marker, 'inputSchema', None) or getattr(marker, 'input_schema', None)
     assert 'timeline_frame' in schema['properties'], schema

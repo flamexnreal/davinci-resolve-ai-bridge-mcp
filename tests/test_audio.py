@@ -31,6 +31,51 @@ class AudioTests(unittest.TestCase):
             return Mock(returncode=0,stderr=b'')
         with patch('shutil.which',return_value='ffmpeg'),patch('subprocess.run',side_effect=decode),patch('tempfile.gettempdir',return_value=self.tmp.name),patch.object(self.op,'_playhead_frame',return_value=playhead):
             return self.op._op_timeline_audio(dict(action=action,item_id=self.clip.uid,**kw))
+
+    def test_channel_stats_and_partial_windows_across_multiple_blocks(self):
+        # The last sample is the loudest and occurs after two 32k-frame blocks.
+        self.write([(1000, -300)] * 68000 + [(-32768, 32767)])
+        result = self.run_audio("analyze")
+        self.assertTrue(result["is_clipping"])
+        self.assertEqual([row["peak_dbfs"] for row in result["channel_levels"]], [0.0, 0.0])
+        expected = math.sqrt((68000 * (1000 ** 2 + 300 ** 2) + 32768 ** 2 + 32767 ** 2) / (68001 * 2))
+        self.assertEqual(result["rms_dbfs"], round(20 * math.log10(expected / 32768), 2))
+        envelope = self.run_audio("energy_envelope")["envelope"]
+        self.assertEqual(len(envelope), 29)
+        self.assertEqual(envelope[-1]["time_sec"], 1.4)
+        self.assertGreater(envelope[-1]["rms_dbfs"], envelope[-2]["rms_dbfs"])
+
+    def test_streamed_windows_and_cleanup_on_analysis_error(self):
+        self.write([(0, 0)] * 48000 + [(25000, 20000)] * 48000)
+        self.assertEqual(self.run_audio("onsets", lead_offset_ms=0)["onsets"],
+                         [{"onset_sec": 1.0, "frame": 24, "timeline_frame": 24}])
+        clusters = self.run_audio("vad_clusters")["clusters"]
+        self.assertEqual([(row["start_sec"], row["end_sec"]) for row in clusters], [(1.0, 2.0)])
+        with self.assertRaisesRegex(OperationError, "threshold_db"):
+            self.run_audio("vad_clusters", threshold_db=float("nan"))
+        self.assertFalse(list((self.directory / "resolve-audio-analysis").glob("*.wav")))
+
+    def test_afconvert_uses_bounded_reads_and_export_does_not_materialize_pcm(self):
+        def decode(command, **kwargs):
+            Path(command[-1]).write_bytes(self.source.read_bytes())
+            return Mock(returncode=0)
+
+        sizes = []
+        read = wave.Wave_read.readframes
+
+        def record(source, count):
+            sizes.append(count)
+            return read(source, count)
+
+        with patch.object(self.op, "_ffmpeg_path", return_value=None), \
+                patch("shutil.which", return_value="afconvert"), \
+                patch("subprocess.run", side_effect=decode), \
+                patch("tempfile.gettempdir", return_value=self.tmp.name), \
+                patch.object(wave.Wave_read, "readframes", record):
+            result = self.op.dispatch("timeline_audio", dict(action="export_slice", item_id=self.clip.uid))
+        self.assertEqual(result["duration_sec"], 2)
+        self.assertEqual(sizes, [32768, 32768, 30464, 1])
+
     def test_stereo_cancellation_does_not_hide_peak(self):
         self.write([(32767,-32767)]*96000);r=self.run_audio('analyze')
         self.assertGreater(r['peak_dbfs'],-0.01);self.assertTrue(r['is_clipping']);self.assertEqual(len(r['channel_levels']),2)

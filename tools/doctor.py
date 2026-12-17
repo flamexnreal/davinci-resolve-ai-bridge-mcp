@@ -166,6 +166,9 @@ def main():
     )
     result((HOME / "bridge" / "lifecycle.py").exists(), "Installed worker lifecycle",
            str(HOME / "bridge" / "lifecycle.py"))
+    modules = ("__init__.py", "client.py", "transport.py", "lua_transport.py", "direct.py")
+    missing = [name for name in modules if not (HOME / "bridge" / name).is_file()]
+    result(not missing, "Installed transport modules", "missing " + ", ".join(missing) if missing else "ready")
     check_lua_runtime()
     result(venv_python().exists(), "Private Python", str(venv_python()))
     check_menu_scripts()
@@ -193,9 +196,14 @@ def main():
         entry = config["mcpServers"]["resolve-ai-bridge"]
         env_token = entry.get("env", {}).get("RESOLVE_AI_BRIDGE_TOKEN")
         token_valid = (env_token == token) if env_token else token_path.exists()
+        configured_home = entry.get("env", {}).get("RESOLVE_AI_BRIDGE_HOME")
+        # A retained .previous install also has valid files. Require the
+        # current venv path, not a symlink resolution to the system Python.
+        command, server = Path(entry["command"]), Path(entry["args"][0])
         config_ok = (
-            Path(entry["command"]).exists()
-            and Path(entry["args"][0]).exists()
+            command.is_file() and command == venv_python().absolute()
+            and server.is_file() and server.is_absolute() and server.resolve() == (HOME / "bridge/server.py").resolve()
+            and (not configured_home or Path(configured_home).resolve() == HOME.resolve())
             and token_valid
         )
         if not config_ok:

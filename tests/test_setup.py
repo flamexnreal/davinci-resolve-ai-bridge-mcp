@@ -22,6 +22,16 @@ class SetupTests(unittest.TestCase):
     def configure(self):
         with isolated_user_profile(self.home),patch('shutil.which',return_value=None):
             installer.auto_configure_clients({'command':'python','args':['server.py']})
+    def test_incomplete_transport_cannot_pass_staging(self):
+        source = self.home / "bundle"
+        shutil.copytree(ROOT / "agent", source / "agent")
+        shutil.copytree(ROOT / "bridge", source / "bridge")
+        (source / "bridge" / "lua_transport.py").unlink()
+        with patch.object(installer, "ROOT", source), patch.object(installer, "HOME", self.home / "runtime"), \
+                redirect_stdout(io.StringIO()) as report, self.assertRaises(SystemExit):
+            installer.copy_runtime()
+        self.assertIn("Incomplete staged runtime: bridge/lua_transport.py", report.getvalue())
+
     def test_invalid_config_preserved(self):
         content='{"mcpServers":{"other":{}},BROKEN}'
         self.config.write_text(content);self.configure();self.assertEqual(self.config.read_text(),content)

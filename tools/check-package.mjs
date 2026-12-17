@@ -15,7 +15,7 @@ try {
   for (const required of ['agent/ResolveLua.lua', 'agent/lua/rpc.lua', 'agent/lua/json_raw.lua', 'agent/lua/sha256.lua', 'agent/lua/LICENSE', 'bridge/lua_transport.py', 'agent/menu/Start AI Bridge (Lua).lua', 'agent/menu/Stop AI Bridge (Lua).lua', 'agent/menu/Bridge Status (Lua).lua']) {
     if (!files.has(required)) throw new Error(`Missing Lua runtime file: ${required}`);
   }
-  for (const required of ['requirements.txt', 'install.py', 'bridge/operations.py', 'bridge/server.py', 'bin/cli.js', 'agent/ResolveConsole.py', 'bridge/lifecycle.py', 'agent/menu/Start AI Bridge.py', 'agent/menu/Stop AI Bridge.py', 'agent/menu/Bridge Status.py']) {
+  for (const required of ['requirements.txt', 'install.py', 'bridge/__init__.py', 'bridge/client.py', 'bridge/direct.py', 'bridge/transport.py', 'bridge/operations.py', 'bridge/server.py', 'bin/cli.js', 'agent/ResolveConsole.py', 'bridge/lifecycle.py', 'agent/menu/Start AI Bridge.py', 'agent/menu/Stop AI Bridge.py', 'agent/menu/Bridge Status.py']) {
     if (!files.has(required)) throw new Error(`Missing required npm file: ${required}`);
   }
   if (files.has('dist/index.html') || Object.keys(packageJson.dependencies || {}).length) throw new Error('Website assets/dependencies leaked into CLI package.');

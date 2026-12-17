@@ -55,13 +55,18 @@ def _token():
 
 def _read_json(path):
     last_error = None
-    for _ in range(4):
+    for attempt in range(4):
         try:
             with Path(path).open("r", encoding="utf-8") as handle:
                 return json.load(handle)
         except (OSError, ValueError) as exc:
+            # The Console heartbeat is replaced atomically. Lua-only installs
+            # normally have no agent.json; absence isn't a partial write.
+            if path == HEARTBEAT_FILE and isinstance(exc, FileNotFoundError):
+                raise
             last_error = exc
-            time.sleep(0.025)
+            if attempt < 3:
+                time.sleep(0.025)
     raise last_error
 
 

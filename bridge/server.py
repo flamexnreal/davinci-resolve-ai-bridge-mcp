@@ -58,6 +58,9 @@ except Exception:  # A future SDK may rename this; the handshake still works.
 def _result(operation: str, params: Optional[dict[str, Any]] = None, timeout: float = 30.0) -> str:
     try:
         payload, used = transport.call(operation, params or {}, timeout=timeout)
+        if operation == "timeline_overview" and params and params.get("offset") is not None:
+            if not isinstance(payload, dict) or payload.get("offset") != params["offset"]:
+                raise client.BridgeCallError("The worker did not return the requested page. Restart the updated bridge.")
         return json.dumps({"ok": True, "transport": used, "result": payload}, ensure_ascii=True, indent=2)
     except client.BridgeOffline as exc:
         return json.dumps(
@@ -123,9 +126,16 @@ def list_timelines() -> str:
 
 
 @mcp.tool()
-def timeline_overview(max_items: int = 500) -> str:
-    """Inspect stable unique clip IDs, positional labels, tracks, frame ranges and markers. Call before and after edits."""
-    return _result("timeline_overview", {"max_items": max_items})
+def timeline_overview(max_items: int = 500, offset: Optional[int] = None) -> str:
+    """Inspect stable clip IDs, labels, tracks, ranges and markers before and after edits.
+
+    For large timelines, pass offset=0 and a page size (max_items, at most
+    2000), then follow next_offset until null. Restart after any edit.
+    """
+    params = {"max_items": max_items}
+    if offset is not None:
+        params["offset"] = offset
+    return _result("timeline_overview", params)
 
 
 @mcp.tool()
@@ -316,7 +326,8 @@ def append_media(
 ) -> str:
     """Append video or audio to the timeline from media pool ids or absolute file paths.
 
-    Omit track_index and record_frame to append at the end of the timeline. For still
+    Prefer unique media IDs. Their order and repeats are preserved; ambiguous
+    names are rejected. Omit track_index and record_frame to append at the end. For still
     images use add_image instead, which controls how long the still lasts.
     Audio and video are retained by default. Use media_type=1 for video only
     or media_type=2 for audio only; track_index then selects that track type.
@@ -980,8 +991,9 @@ def editing_guide() -> str:
 
 1. Call `resolve_status`. It reports which transport is live. Stop if no project or
    timeline is open, and pass the `help` text on to the user rather than guessing.
-2. Call `timeline_overview` and refer to clips by ids such as `V1.2`, never by an
-   ambiguous name.
+2. Call `timeline_overview`. Prefer unique IDs; positional labels like `V1.2`
+   can change after edits. For large timelines, start at `offset=0` and follow
+   `next_offset` until null. Restart pagination after any change.
 3. Explain the edit plan and assumptions before changing anything.
 4. Make one small change at a time and inspect again after each change.
 5. Ask before deleting clips, using ripple delete, or starting a render.
@@ -993,8 +1005,9 @@ def editing_guide() -> str:
    size) or `animate_zoom` (a size that changes over time, built as a Fusion
    composition). Cut a clip in two with `split_clip`. All three accept
    `item_id="playhead"` to act on the clip under the playhead, so you need not look up
-   the id first. `split_clip` rebuilds the clip and does not copy color grades or
-   Fusion comps onto the halves; `animate_zoom` reports `keyframes_created` and falls
+   the id first. `split_clip` keeps a checkpoint, requires the current video grade
+   to copy successfully, and refuses clips with Fusion comps.
+   `animate_zoom` reports `keyframes_created` and falls
    back to a static zoom on builds that will not keyframe from scripting.
 8. `insert_title` is best effort. If `text_set` is false, say so and ask the user to
    type the text in the Inspector.

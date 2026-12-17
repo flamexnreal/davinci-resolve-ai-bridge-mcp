@@ -1,5 +1,44 @@
 # Release Notes
 
+## v1.15.0 — Faster timeline reads and paged overviews (2026-12-17)
+
+### What changed
+
+- Batch bounded, read-only metadata requests on updated Lua workers. Older Lua,
+  Python Console and direct attach keep their individual getter path.
+- Add optional `timeline_overview` pagination. Preserve the original response
+  when `offset` is omitted. Health checks inspect each track once and flag
+  unreadable ranges instead of inventing gaps. Playhead reads start at the
+  highest eligible track.
+- Respect `append_media` ID order and repetitions. Reject ambiguous names and
+  missing IDs before appending.
+- Stream source audio analysis in bounded chunks and validate decoded length.
+  Avoid redundant failed native probes and unnecessary waits for missing workers.
+- Validate the complete transport payload during staging and catch stale paths
+  in offline diagnostics. Correct the server launcher example.
+- Recover from a stale Lua worker marker after relaunching Resolve with a
+  fresh bridge installation. Update Vite and semver for website development.
+
+### Updating
+
+Stop the old worker, run the installer and restart **Start AI Bridge (Lua)**
+on current Free. Refresh your MCP client to see the optional `offset`
+argument. All 46 tools remain available. No new runtime dependencies.
+
+### Validation and limits
+
+In a 50-clip offline fixture the overview needed 49 signed requests (down
+from 1,147) and health needed 56 (down from 2,272). Both results matched
+v1.14.5. These counts measure file traffic, not live editor speed.
+
+Tested on macOS with Resolve Free 21.0.3.7 over native-file Lua in a
+disposable project. The installed MCP server exposed all 46 tools. Checks
+covered startup, timeline duplication, repeated media IDs in order, full
+and paged video/audio reads, project health, clip selection at a cut,
+timeline comparison and stereo source analysis with FFmpeg. The live
+check did not cover Studio, Windows, Linux, newer Free builds or rendering.
+The Lua limit of 2,000 entries per track list still applies.
+
 ## v1.14.5 — Audio cleanup, marker frames, and pinned installers (2026-11-24)
 
 ### Fixed

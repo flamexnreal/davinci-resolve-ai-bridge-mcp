@@ -109,7 +109,11 @@ local owner_app_key = "ResolveAIBridge.NativeApp"
 local identity = tostring(app)
 local previous = authenticated_file("lua-agent.json")
 local current_owner = app:GetData(owner_key)
-if current_owner and (not previous or previous.app == identity) then
+-- Fusion can retain both markers across launches. A newly installed
+-- runtime has no previous heartbeat to identify a stale owner.
+local owner_app = app:GetData(owner_app_key)
+if current_owner and (owner_app == identity or
+    (not owner_app and (not previous or previous.app == identity))) then
   print("Resolve AI Bridge Lua is already running")
   return
 end

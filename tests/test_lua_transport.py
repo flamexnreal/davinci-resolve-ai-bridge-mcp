@@ -86,6 +86,51 @@ class LuaProtocolTests(unittest.TestCase):
         result = self.process(self.request("begin_operation", {"deadline": time.time() + 30}))
         self.assertTrue(result["ok"], result)
 
+    def test_read_fields_signed_lease_and_scalar_defaults(self):
+        handle = self.ops.mint(self.ops, self.lua.execute("""
+            local media = {GetUniqueId=function() return "source" end,
+                           GetClipProperty=function(_, key) assert(key == 'File Path'); return "movie.mov" end}
+            return {GetName=function() return 'Shot 🌁' end, GetStart=function() return 0 end,
+                    GetClipEnabled=function() return false end, GetClipColor=function() return nil end,
+                    GetMediaPoolItem=function() return media end}
+        """), "fake")
+        args = {"targets": [handle], "fields": ["GetName", "GetStart", "GetClipEnabled", "GetClipColor",
+                                                "GetUniqueId", "GetMediaPoolItem.GetUniqueId", "GetMediaPoolItem.FilePath"]}
+        self.assertEqual(self.process(self.request("read_fields", args))["error"]["code"], "lease_mismatch")
+        self.assertTrue(self.process(self.request("health"))["result"]["read_fields_v1"])
+        self.begin()
+        request = self.request("read_fields", args)
+        result = self.process(request)
+        self.assertEqual(result["result"]["rows"], [["Shot 🌁", 0, False, None, {"unavailable": True}, "source", "movie.mov"]])
+        self.assertEqual(self.process(request)["error"]["code"], "replayed_request")
+        for changes, reason in (({"transaction": "other"}, "lease_mismatch"),
+                                ({"deadline": time.time() - 1}, "expired"),
+                                ({"expected_session": "old"}, "session_changed")):
+            self.assertEqual(self.process(self.request("read_fields", args, **changes))["error"]["code"], reason)
+
+    def test_read_fields_rejects_edits_stale_handles_bad_sizes_and_unexpected_objects(self):
+        self.begin()
+        handle = self.ops.mint(self.ops, self.resolve, "fake")
+        bad = self.lua.execute("""
+            return {GetStart=function() error("unavailable") end, GetName=function() return {1, 2} end}
+        """)
+        bad_handle = self.ops.mint(self.ops, bad, "fake")
+        for targets, fields, code in (
+                ([handle], ["Increment"], "method_not_allowed"),
+                ([handle], ["__class__"], "method_not_allowed"),
+                (["h:stale"], ["GetName"], "stale_handle"),
+                (["resolve"], ["GetName"], "invalid_arguments"),
+                ([handle] * 33, ["GetName"], "invalid_arguments"),
+                ([handle], ["GetName"] * 13, "invalid_arguments"),
+                ([], ["GetName"], "invalid_arguments"),
+                ([handle], {}, "invalid_arguments"),
+                ([bad_handle], ["GetStart"], "resolve_raised"),
+                ([bad_handle], ["GetName"], "invalid_result")):
+            with self.subTest(code=code):
+                reply = self.process(self.request("read_fields", {"targets": targets, "fields": fields}))
+                self.assertEqual(reply["error"]["code"], code)
+        self.assertEqual(self.resolve.count, 0)
+
     def test_sha_and_hmac_vectors(self):
         for message in ("", "abc", "hello 🦊 é" * 10):
             self.assertEqual(self.modules["sha256"].sha256(message), hashlib.sha256(message.encode()).hexdigest())
@@ -239,7 +284,7 @@ class LuaProtocolTests(unittest.TestCase):
             self.assertEqual(received.count("finish_operation"), 2)
             self.assertEqual(set(blocked), {"call", "finish_operation"})
 
-    def run_worker_with_native_slots(self, maintenance_after_heartbeat=False):
+    def run_worker_with_native_slots(self, maintenance_after_heartbeat=False, owner=None):
         files = {name: (ROOT / "agent/lua" / name).read_text(encoding="utf-8")
                  for name in ("json_raw.lua", "sha256.lua", "rpc.lua")}
         files.update({"token.txt": TOKEN, "lua-agent.json": "", "lua-inbox.json": "{}"})
@@ -285,7 +330,21 @@ class LuaProtocolTests(unittest.TestCase):
                        GetProductName = function() return "DaVinci Resolve" end}
             print = function(message) messages[#messages + 1] = message end
         ''')
+        if owner:
+            self.lua.execute('fusion:SetData("ResolveAIBridge.NativeSession", "existing")')
+            if owner != "unknown":
+                marker = self.lua.eval("tostring(fusion)") if owner == "current" else "old-app"
+                self.lua.globals().fusion.data["ResolveAIBridge.NativeApp"] = marker
         self.lua.execute((ROOT / "agent/ResolveLua.lua").read_text(encoding="utf-8"))
+
+    def test_new_runtime_recovers_stale_app_marker_but_preserves_current_worker(self):
+        for owner in ("current", "unknown"):
+            with self.subTest(owner=owner):
+                self.run_worker_with_native_slots(owner=owner)
+                self.assertIn("already running", self.lua.globals().messages[1])
+                self.assertEqual(self.lua.globals().opens, 0)
+        self.run_worker_with_native_slots(owner="previous")
+        self.assertEqual(self.lua.globals().messages[1], "RESOLVE AI BRIDGE LUA READY")
 
     def test_worker_survives_a_temporarily_unavailable_native_write_slot(self):
         self.run_worker_with_native_slots()
@@ -348,6 +407,43 @@ class FileTransportTests(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(unknown.exists())
         self.assertEqual(len(list(records.glob("*.json"))), 4)
+
+    def test_batch_negotiation_older_workers_and_malformed_replies(self):
+        connection = lua_transport.LuaClient(self.home)
+        for flag in ({}, {"read_fields_v1": "1"}, {"read_fields_v1": True}):
+            with patch.object(connection, "request", return_value=dict(flag, connected=True, session="worker")):
+                connection.health()
+            self.assertIs(connection.supports_read_fields, flag.get("read_fields_v1") is True)
+        item = lua_transport._Proxy(connection, "h:item")
+        for invalid in (None, {}, {"rows": []}, {"rows": [[]]}, {"rows": [[{}]]},
+                        {"rows": [[{"unavailable": 1}]]}, {"rows": [[[]]]}):
+            with self.subTest(invalid=invalid), patch.object(connection, "request", return_value=invalid) as send:
+                with self.assertRaises(lua_transport._WireFailure):
+                    list(connection.read_fields([item], {"GetName": ""}))
+                send.assert_called_once()
+        other = lua_transport._Proxy(lua_transport.LuaClient(self.home), "h:other")
+        with patch.object(connection, "request") as send, self.assertRaises(lua_transport._WireFailure):
+            list(connection.read_fields([other], {"GetName": ""}))
+        send.assert_not_called()
+
+    def test_bounded_batches_preserve_order_false_null_and_unavailable_without_caching(self):
+        connection = lua_transport.LuaClient(self.home)
+        clips = [lua_transport._Proxy(connection, "h:%s" % i) for i in range(65)]
+        fields = {"GetName": "", "GetStart": 123, "GetLeftOffset": 0, "GetClipEnabled": True}
+
+        def read(op, args):
+            self.assertEqual(op, "read_fields")
+            self.assertLessEqual(len(args["targets"]), 32)
+            self.assertEqual(args["fields"], list(fields))
+            return {"rows": [[key, None, {"unavailable": True}, False] for key in args["targets"]]}
+
+        with patch.object(connection, "request", side_effect=read) as send:
+            actual = list(connection.read_fields(clips, fields))
+            self.assertEqual(send.call_count, 3)
+            self.assertEqual(actual, [dict(GetName=clip._target, GetStart=None, GetLeftOffset=0,
+                                           GetClipEnabled=False) for clip in clips])
+            self.assertEqual(list(connection.read_fields(clips[:1], fields)), actual[:1])
+            self.assertEqual(send.call_count, 4)
 
     def test_heartbeat_requires_signature_and_fresh_live_session(self):
         value = {"time": time.time(), "session": "current", "active": True}

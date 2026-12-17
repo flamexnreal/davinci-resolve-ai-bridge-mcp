@@ -8,7 +8,7 @@ type Provider = "Antigravity" | "Claude Code" | "Codex" | "Cursor";
 // One portable line. Python expands ~ inside Resolve, so the same text is
 // correct for every user on macOS, Windows, and Linux. Nothing to substitute.
 const consoleCommand =
-  'import os;exec(open(os.path.expanduser("~/.resolve-ai-bridge/ResolveConsole.py"),encoding="utf-8").read())';
+  'import os;exec(open(os.path.join(os.path.expanduser(os.getenv("RESOLVE_AI_BRIDGE_HOME") or "~/.resolve-ai-bridge"),"ResolveConsole.py"),encoding="utf-8").read())';
 const luaConsoleCommand =
   'if fusion:GetData("ResolveAIBridge.NativeApp")~=tostring(fusion) then fusion:RunScript((os.getenv("RESOLVE_AI_BRIDGE_HOME") or ((os.getenv("USERPROFILE") or os.getenv("HOME")).."/.resolve-ai-bridge")).."/ResolveLua.lua") end';
 
@@ -38,7 +38,8 @@ npm run dev`;
 const configExample = `{
   "mcpServers": {
     "resolve-ai-bridge": {
-      "command": "resolve-ai-bridge"
+      "command": "resolve-ai-bridge",
+      "args": ["--serve"]
     }
   }
 }`;
@@ -330,7 +331,7 @@ export default function App() {
           </div>
           <div className="max-w-3xl">
             <h3 className="text-2xl font-semibold tracking-[-0.025em]">Which route am I on?</h3>
-            <p className="mt-3 leading-7 text-slate-600">Ask your AI to call <code>resolve_status</code>, or run <code>python3 tools/doctor.py</code>. Both report the live connection. A direct attach needs Resolve open and <strong>Preferences &gt; System &gt; General &gt; External scripting using</strong> set to <strong>Local</strong>. The installer already wrote a filled MCP configuration with real absolute paths and your token, so copy it rather than retyping it:</p>
+            <p className="mt-3 leading-7 text-slate-600">Ask your AI to call <code>resolve_status</code>, or run <code>python3 tools/doctor.py</code>. Both report the live connection. A direct attach needs Resolve open and <strong>Preferences &gt; System &gt; General &gt; External scripting using</strong> set to <strong>Local</strong>. The installer wrote a configuration with absolute paths. Copy the generated entry rather than retyping it. The token stays in its own private file:</p>
             <div className="mt-6"><CopyBlock code={configExample} label="Shape only - copy your generated file" compact /></div>
             <p className="mt-4 text-sm leading-6 text-slate-600">Your filled copy is at <code>~/.resolve-ai-bridge/mcp-config.json</code>. Use absolute paths only, never <code>~</code> or a relative path.</p>
           </div>
@@ -516,7 +517,7 @@ export default function App() {
             <div><Icon name="help" className="h-7 w-7" /><h3 className="mt-5 font-display text-3xl tracking-[-0.03em]">If you still need help</h3></div>
             <div>
               <p className="max-w-2xl leading-7 text-blue-50">Your provider can inspect local files and fix its own MCP entry. Paste this complete request into Antigravity, Claude Code, Codex, or another coding agent:</p>
-              <div className="mt-6"><CopyBlock code={'Read 00_START_HERE.html and README.md in this project. Then run tools/doctor.py, inspect ~/.resolve-ai-bridge/mcp-config.json, and configure your own MCP settings for resolve-ai-bridge. Preserve my existing MCP servers. Do not change or expose the token. Test with resolve_status only and explain any error in simple steps.'} label="Provider help prompt" compact /></div>
+              <div className="mt-6"><CopyBlock code={'Read README.md and docs/TROUBLESHOOTING.md in this project. Then run tools/doctor.py, inspect ~/.resolve-ai-bridge/mcp-config.json, and configure your own MCP settings for resolve-ai-bridge. Preserve my existing MCP servers. Do not change or expose the token. Test with resolve_status only and explain any error in simple steps.'} label="Provider help prompt" compact /></div>
             </div>
           </div>
         </Reveal>

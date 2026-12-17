@@ -3,7 +3,7 @@
 -- Host file transport and operation leases are maintained by Resolve AI Bridge.
 local json=require("json_raw")
 local sha=require("sha256")
-local M={MAX_HANDLES=4096,DEFAULT_MAX_ITEMS=2000,PROTOCOL_VERSION="1.0",SURFACE_VERSION="1.0",VERSION="1.14.5"}
+local M={MAX_HANDLES=4096,DEFAULT_MAX_ITEMS=2000,PROTOCOL_VERSION="1.0",SURFACE_VERSION="1.0",VERSION="1.15.0"}
 local OS_NAME=(jit and jit.os) or "Unknown"
 local ROOT_NAMES={resolve=true,project_manager=true,project=true,media_pool=true,current_timeline=true}
 local OperationError={}
@@ -320,6 +320,84 @@ function Ops:op_get_attribute(arguments)
   return reply
 end
 
+-- Transport primitive only: project explicitly allowed, read-only scalar
+-- getters from existing handles. No arbitrary methods, object expansion, or
+-- edits. Operations, defaults and the public schemas stay in Python.
+local READ_FIELDS = {
+  GetName=true, GetUniqueId=true, GetStart=true, GetEnd=true, GetDuration=true,
+  GetLeftOffset=true, GetRightOffset=true, GetClipEnabled=true, GetClipColor=true,
+  ["GetMediaPoolItem.GetUniqueId"]=true, ["GetMediaPoolItem.FilePath"]=true,
+}
+
+local function bounded_array(values, limit)
+  local mt = getmetatable(values)
+  if type(values) ~= "table" or not mt or mt.__jsontype ~= "array" then
+    error(op_error("invalid_arguments", "expected a JSON array"), 0)
+  end
+  local n = values.n or #values
+  if n < 1 or n > limit then
+    error(op_error("invalid_arguments", "read batch size is out of range"), 0)
+  end
+  return n
+end
+
+local function optional_getter(obj, key, ...)
+  local ok, getter = pcall(function() return obj[key] end)
+  if not ok then error(op_error("resolve_raised", "could not read " .. key), 0) end
+  if type(getter) ~= "function" then return nil, false end
+  local called, result = pcall(getter, obj, ...)
+  if not called then error(op_error("resolve_raised", "Resolve raised while running " .. key), 0) end
+  return result, true
+end
+
+local function read_field(obj, key)
+  local value, available
+  if key == "GetMediaPoolItem.GetUniqueId" or key == "GetMediaPoolItem.FilePath" then
+    local media = optional_getter(obj, "GetMediaPoolItem")
+    if media then
+      if key == "GetMediaPoolItem.FilePath" then
+        value, available = optional_getter(media, "GetClipProperty", "File Path")
+      else
+        value, available = optional_getter(media, "GetUniqueId")
+      end
+    end
+  else
+    value, available = optional_getter(obj, key)
+  end
+  if not available then return json.object({unavailable=true}) end
+  if value == nil then return json.null end
+  if type(value) == "string" or type(value) == "boolean" or type(value) == "number" then return value end
+  error(op_error("invalid_result", "expected scalar from " .. key), 0)
+end
+
+function Ops:op_read_fields(arguments, deadline)
+  local keys, handles = arguments.fields, arguments.targets
+  local columns = bounded_array(keys, 12)
+  local count = bounded_array(handles, math.min(32, self.max_items))
+  for i = 1, columns do
+    if not READ_FIELDS[keys[i]] then
+      error(op_error("method_not_allowed", "not an approved scalar getter"), 0)
+    end
+  end
+  local rows = json.array({})
+  for i = 1, count do
+    if type(handles[i]) ~= "string" or handles[i]:sub(1, 2) ~= "h:" then
+      error(op_error("invalid_arguments", "read batch requires operation handles"), 0)
+    end
+    local target = self:resolve_target(handles[i])
+    local row = json.array({})
+    for j = 1, columns do
+      local now = os.time()
+      if now >= deadline or now >= self.transaction_deadline then
+        error(op_error("expired", "read batch expired"), 0)
+      end
+      row[j] = read_field(target, keys[j])
+    end
+    rows[i] = row
+  end
+  return json.object({rows=rows})
+end
+
 function Ops:op_release_handles(arguments)
   local handles = arguments.handles
   if handles == nil or handles == json.null then
@@ -339,7 +417,7 @@ end
 
 function Ops:op_health()
  return json.object({connected=true,session=self.session,version=self.resolve:GetVersionString(),
-                     busy=self.transaction~=nil})
+                     busy=self.transaction~=nil,read_fields_v1=true})
 end
 
 function Ops:expire_operation(now)
@@ -349,7 +427,7 @@ function Ops:expire_operation(now)
   end
 end
 
-function Ops:dispatch(op,args)
+function Ops:dispatch(op,args,deadline)
  self:expire_operation(os.time())
  if op=="health" then return self:op_health() end
  if op=="begin_operation" then
@@ -376,6 +454,7 @@ function Ops:dispatch(op,args)
   self.transaction_deadline=nil
   return json.object({finished=true})
  end
+ if op=="read_fields" then return self:op_read_fields(args,deadline) end
  if op=="call" then return self:op_call(args) end
  if op=="get_attribute" then return self:op_get_attribute(args) end
  if op=="release_handles" then return self:op_release_handles(args) end
@@ -471,7 +550,7 @@ function M.process(line, ops, config, nonces)
     if argn.t ~= "object" then return error_reply(id, "invalid_request") end
     arguments = json.value(argn)
   end
-  local ok, result = pcall(function() return ops:dispatch(opn.value, arguments) end)
+  local ok, result = pcall(function() return ops:dispatch(opn.value, arguments, deadline and deadline.value) end)
   if not ok then
     if is_op_error(result) then return error_reply(id, result.code, result.message, result.details) end
     return error_reply(id, "operation_failed", tostring(result))

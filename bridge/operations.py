@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 
-AGENT_VERSION = "1.14.5"
+AGENT_VERSION = "1.15.0"
 PROTOCOL_VERSION = 2
 
 IMAGE_SUFFIXES = {
@@ -675,6 +675,24 @@ class FusionEdit:
         self.retired = []
 
 
+# Each field maps to the *unavailable API* default used by call(). An API
+# that exists but returns None must stay distinct from a missing method.
+_ITEM_FIELDS = {
+    "GetMediaPoolItem.GetUniqueId": None, "GetUniqueId": None, "GetName": "",
+    "GetStart": None, "GetEnd": None, "GetDuration": None,
+    "GetLeftOffset": 0, "GetRightOffset": 0, "GetClipEnabled": None, "GetClipColor": "",
+}
+_HEALTH_FIELDS = {
+    "GetUniqueId": None, "GetStart": None, "GetEnd": None, "GetClipEnabled": None,
+    "GetMediaPoolItem.FilePath": "",
+}
+_IDENTITY_FIELDS = {"GetUniqueId": None, "GetName": None}
+
+
+def _clip_label(kind, track, position):
+    return "%s%d.%d" % ({"video": "V", "audio": "A", "subtitle": "S"}[kind], track, position)
+
+
 class ResolveOperations:
     """Every bridge operation, implemented against a live Resolve object.
 
@@ -684,8 +702,10 @@ class ResolveOperations:
     supply ``runtime_home`` when their installed path differs from the process environment.
     """
 
-    def __init__(self, provider, token_id=None, transport="unknown", *, runtime_home=None):
+    def __init__(self, provider, token_id=None, transport="unknown", *, runtime_home=None, read_many=None):
         self._provider = provider
+        # Optional transport optimization only. No cached values between reads.
+        self._read_many = read_many
         self.token_id = token_id
         self.transport = transport
         self.runtime_home = runtime_home
@@ -796,77 +816,97 @@ class ResolveOperations:
 
     # -------------------------------------------------------------- lookups
 
+    def _read_fields(self, items, fields):
+        """Read selected scalar fields, preserving the same defaults on all routes."""
+        if self._read_many is not None:
+            yield from self._read_many(items, fields)
+            return
+        for item in items:
+            row = {}
+            for field, default in fields.items():
+                if field == "GetMediaPoolItem.GetUniqueId":
+                    row[field] = call(call(item, "GetMediaPoolItem"), "GetUniqueId", default)
+                elif field == "GetMediaPoolItem.FilePath":
+                    row[field] = call(call(item, "GetMediaPoolItem"), "GetClipProperty", default, "File Path")
+                else:
+                    row[field] = call(item, field, default)
+            yield row
+
+    def _summaries(self, items, track_type, track_index, first=1):
+        for position, row in enumerate(self._read_fields(items, _ITEM_FIELDS), first):
+            label = _clip_label(track_type, track_index, position)
+            unique_id = row["GetUniqueId"]
+            yield {
+                "id": str(unique_id) if unique_id else label,
+                "label": label,
+                "unique_id": unique_id,
+                "name": row["GetName"],
+                "track_type": track_type,
+                "track_index": track_index,
+                "start": row["GetStart"],
+                "end": row["GetEnd"],
+                "duration": row["GetDuration"],
+                "left_offset": row["GetLeftOffset"],
+                "right_offset": row["GetRightOffset"],
+                "enabled": row["GetClipEnabled"],
+                "color": row["GetClipColor"],
+                "media_pool_id": row["GetMediaPoolItem.GetUniqueId"],
+            }
+
     def _item_summary(self, item, track_type, track_index, item_index):
-        prefix = "V" if track_type == "video" else "A" if track_type == "audio" else "S"
-        media_item = call(item, "GetMediaPoolItem", None)
-        media_id = call(media_item, "GetUniqueId", None) if media_item is not None else None
-        unique_id = call(item, "GetUniqueId", None)
-        label = "%s%d.%d" % (prefix, track_index, item_index)
-        return {
-            "id": str(unique_id) if unique_id else label,
-            "label": label,
-            "unique_id": unique_id,
-            "name": call(item, "GetName", ""),
-            "track_type": track_type,
-            "track_index": track_index,
-            "start": call(item, "GetStart", None),
-            "end": call(item, "GetEnd", None),
-            "duration": call(item, "GetDuration", None),
-            "left_offset": call(item, "GetLeftOffset", 0),
-            "right_offset": call(item, "GetRightOffset", 0),
-            "enabled": call(item, "GetClipEnabled", None),
-            "color": call(item, "GetClipColor", ""),
-            "media_pool_id": media_id,
-        }
+        return next(self._summaries([item], track_type, track_index, item_index))
+
+    @staticmethod
+    def _tracks(timeline):
+        for kind in ("video", "audio", "subtitle"):
+            count = int(call(timeline, "GetTrackCount", 0, kind) or 0)
+            for index in range(1, count + 1):
+                items = call(timeline, "GetItemListInTrack", [], kind, index) or []
+                yield kind, index, items
 
     def _timeline_items(self, timeline=None):
         timeline = self._timeline() if timeline is None else timeline
         results = []
-        for track_type in ("video", "audio", "subtitle"):
-            count = int(call(timeline, "GetTrackCount", 0, track_type) or 0)
-            for track_index in range(1, count + 1):
-                items = call(timeline, "GetItemListInTrack", [], track_type, track_index) or []
-                for item_index, item in enumerate(items, 1):
-                    results.append(
-                        (item, self._item_summary(item, track_type, track_index, item_index))
-                    )
+        for kind, index, items in self._tracks(timeline):
+            results.extend(zip(items, self._summaries(items, kind, index)))
         return results
 
     def _find_timeline_items(self, identifiers):
         wanted = [str(item) for item in identifiers]
-        all_items = self._timeline_items()
-        found = []
-        missing = []
+        # Index requested targets in one pass instead of rescanning the whole
+        # timeline for every ID. Names never override an ID or positional label.
+        requested = set(wanted)
+        exact, names, ambiguous = {}, {}, set()
+        for pair in self._timeline_items():
+            info = pair[1]
+            for key in ("id", "label", "unique_id"):
+                if info.get(key) and str(info[key]) in requested:
+                    exact.setdefault(str(info[key]), pair)
+            name = str(info["name"])
+            if info["name"] and name in requested:
+                if name in names:
+                    ambiguous.add(name)
+                names[name] = pair
+
+        found, missing = [], []
         for identifier in wanted:
-            token = identifier.strip().lower()
-            if token in ("playhead", "current", "under_playhead", "at_playhead"):
+            if identifier.strip().lower() in ("playhead", "current", "under_playhead", "at_playhead"):
                 try:
                     found.append(self._resolve_one_item(identifier))
                     continue
-                except Exception:
-                    pass
-            matches = [
-                (item, info)
-                for item, info in all_items
-                if identifier in (str(info[key]) for key in ("id", "label", "unique_id", "name") if info.get(key))
-            ]
-            if not matches:
-                missing.append(identifier)
-                continue
-            exact = next(
-                (
-                    match
-                    for match in matches
-                    if identifier in (str(match[1][key]) for key in ("id", "label", "unique_id") if match[1].get(key))
-                ),
-                None,
-            )
-            if exact is None and len(matches) > 1:
+                except OperationError:
+                    pass  # It might be the literal name of a clip.
+            if identifier in exact:
+                found.append(exact[identifier])
+            elif identifier in ambiguous:
                 raise OperationError(
                     "Clip name '%s' is ambiguous. Use an id such as V1.2 from timeline_overview."
                     % identifier
                 )
-            found.append(exact or matches[0])
+            elif identifier in names:
+                found.append(names[identifier])
+            else:
+                missing.append(identifier)
         if missing:
             raise OperationError(
                 "Timeline item not found: %s. Call timeline_overview for valid ids."
@@ -945,28 +985,36 @@ class ResolveOperations:
             elif isinstance(track_hint, int):
                 want_track = int(track_hint)
 
-        best = None
-        for item, info in self._timeline_items():
-            if want_type and info.get("track_type") != want_type:
-                continue
-            start = info.get("start")
-            end = info.get("end")
-            if start is None or end is None:
-                continue
-            if info.get("enabled") is False or call(timeline, "GetIsTrackEnabled", True, info.get("track_type"), info.get("track_index")) is False:
-                continue
-            if float(start) <= frame < float(end):
-                if want_track is not None and info.get("track_index") != want_track:
-                    continue
-                # Prefer the highest track (topmost layer) at the playhead.
-                if best is None or info.get("track_index", 0) > best[1].get("track_index", 0):
-                    best = (item, info)
-        if best is None:
+        selected = self._playhead_item(timeline, frame, want_type, want_track)
+        if selected is None:
             raise OperationError(
                 "No %s clip sits under the playhead (timeline frame %d). Move the playhead "
-                "onto a clip, or pass an explicit item_id from timeline_overview." % (want_type or "timeline", frame)
+                "onto a clip, or pass an explicit item_id from timeline_overview." % (want_type, frame)
             )
-        return best
+        return selected
+
+    def _playhead_item(self, timeline, frame, want_type, want_track):
+        # Topmost enabled track wins; lower layers, unrelated tracks and
+        # off-playhead clips need no full metadata or Media Pool inspection.
+        count = int(call(timeline, "GetTrackCount", 0, want_type) or 0)
+        for track in range(count, 0, -1):
+            if want_track is not None and track != want_track:
+                continue
+            if call(timeline, "GetIsTrackEnabled", True, want_type, track) is False:
+                continue
+            items = call(timeline, "GetItemListInTrack", [], want_type, track) or []
+            fields = {"GetStart": None, "GetEnd": None, "GetClipEnabled": None}
+            for position, row in enumerate(self._read_fields(items, fields), 1):
+                start, end = row["GetStart"], row["GetEnd"]
+                if start is None or end is None or row["GetClipEnabled"] is False:
+                    continue
+                if float(start) <= frame < float(end):
+                    item = items[position - 1]
+                    info = self._item_summary(item, want_type, track, position)
+                    if (info["enabled"] is False or info["start"] != start or info["end"] != end):
+                        raise OperationError("Playhead clip changed during inspection. Refresh timeline_overview.")
+                    return item, info
+        return None
 
     def _item_id_after_rebuild(self, timeline, created_item):
         """Unique ID (positional label only on older builds) after rebuilding."""
@@ -1002,21 +1050,36 @@ class ResolveOperations:
         return output
 
     def _find_media_items(self, identifiers):
+        # Folder order is not edit order. Resolve each selector independently;
+        # a duplicate name must not mask a missing ID and append the wrong clip.
         wanted = [str(value) for value in identifiers]
-        found = []
+        requested = set(wanted)
+        by_id, by_name, ambiguous = {}, {}, set()
 
         def visit(folder):
-            for clip in call(folder, "GetClipList", []) or []:
-                if str(call(clip, "GetUniqueId", "")) in wanted or str(call(clip, "GetName", "")) in wanted:
-                    found.append(clip)
+            clips = call(folder, "GetClipList", []) or []
+            for clip, row in zip(clips, self._read_fields(clips, _IDENTITY_FIELDS)):
+                uid, name = row["GetUniqueId"], row["GetName"]
+                if uid and str(uid) in requested:
+                    by_id[str(uid)] = clip
+                if name and str(name) in requested:
+                    if str(name) in by_name:
+                        ambiguous.add(str(name))
+                    by_name[str(name)] = clip
             for child in call(folder, "GetSubFolderList", []) or []:
                 visit(child)
 
         visit(self._media_pool().GetRootFolder())
-        if len(found) < len(wanted):
-            raise OperationError(
-                "One or more media items were not found. Call list_media and use unique ids."
-            )
+        found = []
+        for value in wanted:
+            if value in by_id:
+                found.append(by_id[value])
+            elif value in ambiguous:
+                raise OperationError("Media name '%s' is ambiguous. Use a unique ID from list_media." % value)
+            elif value in by_name:
+                found.append(by_name[value])
+            else:
+                raise OperationError("Media item not found: %s. Call list_media and use unique ids." % value)
         return found
 
     def _ensure_video_track(self, timeline, track_index, allow_create=True):
@@ -1202,23 +1265,26 @@ class ResolveOperations:
     def _op_timeline_overview(self, params):
         timeline = self._timeline()
         max_items = max(1, min(int(params.get("max_items", 500) or 500), 2000))
-        tracks = []
-        clips = []
-        for track_type in ("video", "audio", "subtitle"):
-            count = int(call(timeline, "GetTrackCount", 0, track_type) or 0)
-            for track_index in range(1, count + 1):
-                items = call(timeline, "GetItemListInTrack", [], track_type, track_index) or []
-                tracks.append({
-                    "type": track_type,
-                    "index": track_index,
-                    "name": call(timeline, "GetTrackName", "", track_type, track_index),
-                    "enabled": call(timeline, "GetIsTrackEnabled", None, track_type, track_index),
-                    "items": len(items),
-                })
-                for item_index, item in enumerate(items, 1):
-                    if len(clips) < max_items:
-                        clips.append(self._item_summary(item, track_type, track_index, item_index))
-        return {
+        paged = params.get("offset") is not None
+        offset = int(params["offset"]) if paged else 0
+        if offset < 0:
+            raise OperationError("offset must be zero or greater.")
+        tracks, clips = [], []
+        total = 0
+        for kind, index, items in self._tracks(timeline):
+            tracks.append({
+                "type": kind,
+                "index": index,
+                "name": call(timeline, "GetTrackName", "", kind, index),
+                "enabled": call(timeline, "GetIsTrackEnabled", None, kind, index),
+                "items": len(items),
+            })
+            skip = max(0, offset - total)
+            remaining = max_items - len(clips)
+            if remaining and skip < len(items):
+                clips.extend(self._summaries(items[skip:skip + remaining], kind, index, skip + 1))
+            total += len(items)
+        result = {
             "name": timeline.GetName(),
             "id": call(timeline, "GetUniqueId", None),
             "item_id_note": "id uses Resolve's unique ID when available; label (V1.2) is positional and can change after edits.",
@@ -1228,9 +1294,13 @@ class ResolveOperations:
             "frame_rate": self._project_rate(),
             "tracks": tracks,
             "clips": clips,
-            "clips_truncated": sum(track["items"] for track in tracks) > len(clips),
+            "clips_truncated": offset + len(clips) < total,
             "markers": plain(call(timeline, "GetMarkers", {}) or {}),
         }
+        if paged:
+            result.update(offset=offset, total_clips=total,
+                          next_offset=offset + len(clips) if result["clips_truncated"] else None)
+        return result
 
     def _op_list_media(self, params):
         limit = max(1, min(int(params.get("limit", 1000) or 1000), 5000))
@@ -2772,10 +2842,8 @@ class ResolveOperations:
                 "file_kept_seconds": TEMP_OUTPUT_MAX_AGE}
 
     def _op_timeline_audio(self, params):
-        import array
         import shutil
         import subprocess
-        import sys
         import tempfile
         import wave
 
@@ -2791,15 +2859,11 @@ class ResolveOperations:
             target, info = self._find_timeline_items([requested])[0]
         else:
             track = int(params.get("track_index", 1))
-            candidates = [(item, info) for item, info in self._timeline_items()
-                          if info["track_type"] in ("audio", "video") and info["track_index"] == track
-                          and info.get("enabled") is not False
-                          and call(timeline, "GetIsTrackEnabled", True, info["track_type"], track) is not False
-                          and float(info["start"]) <= current_frame < float(info["end"])]
-            candidates.sort(key=lambda pair: pair[1]["track_type"] != "audio")
-            if not candidates:
+            selected = (self._playhead_item(timeline, current_frame, "audio", track) or
+                        self._playhead_item(timeline, current_frame, "video", track))
+            if selected is None:
                 raise OperationError("No enabled audio/video clip under the playhead on track %d. Pass an explicit item_id." % track)
-            target, info = candidates[0]
+            target, info = selected
         media = call(target, "GetMediaPoolItem", None)
         file_path = call(media, "GetClipProperty", "", "File Path")
         if not file_path or not Path(file_path).is_file():
@@ -2828,6 +2892,7 @@ class ResolveOperations:
         ffmpeg, afconvert = self._ffmpeg_path(self.runtime_home), shutil.which("afconvert")
         # Decoding time grows with the requested range; keep short calls on the old limit.
         decode_timeout = 90 + duration / 20
+        keep_slice = False
         try:
             if ffmpeg:
                 command = [ffmpeg, "-v", "error", "-y", "-ss", "%.9f" % source_seconds, "-i", str(file_path), "-t", "%.9f" % duration,
@@ -2841,45 +2906,76 @@ class ResolveOperations:
                     raise OperationError("afconvert could not decode audio. Install ffmpeg for additional formats.")
                 with wave.open(str(full_path), "rb") as source:
                     source.setpos(min(source.getnframes(), round(source_seconds * source.getframerate())))
-                    raw = source.readframes(round(duration * source.getframerate()))
+                    remaining = min(source.getnframes() - source.tell(), round(duration * source.getframerate()))
                     with wave.open(str(slice_path), "wb") as output:
                         output.setparams(source.getparams())
-                        output.writeframes(raw)
+                        output.setnframes(remaining)
+                        while remaining:
+                            size = min(remaining, 32768)
+                            raw = source.readframes(size)
+                            if len(raw) != size * source.getnchannels() * source.getsampwidth():
+                                raise OperationError("Decoder returned incomplete audio.")
+                            output.writeframesraw(raw)
+                            remaining -= size
             else:
                 raise OperationError("Audio analysis requires ffmpeg or macOS afconvert; neither requires Resolve Studio.")
             with wave.open(str(slice_path), "rb") as source:
-                channels, rate = source.getnchannels(), source.getframerate()
+                channels, rate, count = source.getnchannels(), source.getframerate(), source.getnframes()
                 if source.getsampwidth() != 2:
                     raise OperationError("Decoder did not return 16-bit PCM audio.")
-                samples = array.array("h", source.readframes(source.getnframes()))
-                if sys.byteorder != "little":
-                    samples.byteswap()
+                if not count:
+                    raise OperationError("No audio samples were decoded in the selected range.")
+                duration = count / rate
+                report = {"action": action, "item_id": info.get("id"), "clip_name": call(target, "GetName", ""),
+                          "track_type": info.get("track_type"), "timecode": call(timeline, "GetCurrentTimecode", None),
+                          "source_start_sec": source_seconds, "timeline_start_frame": origin, "frame_rate": fps,
+                          "duration_sec": duration, "sample_rate": rate, "channels": channels,
+                          "truncated": duration + 1 / fps < (clip_end - origin) / fps,
+                          "scope": "source_audio", "note": "Source PCM only: excludes timeline gain, mute, fades, Fairlight effects, mixing and Fusion retiming."}
+                if action == "export_slice":
+                    # Confirm the declared last frame exists without allocating the whole WAV.
+                    source.setpos(count - 1)
+                    if len(source.readframes(1)) != channels * 2:
+                        raise OperationError("Decoder returned incomplete audio.")
+                    report.update(wav_path=str(slice_path), wav_kept_seconds=TEMP_OUTPUT_MAX_AGE)
+                else:
+                    self._analyze_pcm(source, report, params, threshold, minimum)
+            keep_slice = action == "export_slice"
+            return report
         except subprocess.TimeoutExpired:
-            slice_path.unlink(missing_ok=True)
             raise OperationError("Audio decoding timed out; select a shorter source or install ffmpeg for efficient range decoding.")
-        except Exception:
-            slice_path.unlink(missing_ok=True)
-            raise
         finally:
             full_path.unlink(missing_ok=True)
-        count = len(samples) // channels
-        if not count:
-            slice_path.unlink(missing_ok=True)
-            raise OperationError("No audio samples were decoded in the selected range.")
-        duration = count / rate
-        report = {"action": action, "item_id": info.get("id"), "clip_name": call(target, "GetName", ""),
-                  "track_type": info.get("track_type"), "timecode": call(timeline, "GetCurrentTimecode", None),
-                  "source_start_sec": source_seconds, "timeline_start_frame": origin, "frame_rate": fps,
-                  "duration_sec": duration, "sample_rate": rate, "channels": channels,
-                  "truncated": duration + 1 / fps < (clip_end - origin) / fps,
-                  "scope": "source_audio", "note": "Source PCM only: excludes timeline gain, mute, fades, Fairlight effects, mixing and Fusion retiming."}
+            if not keep_slice:
+                slice_path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _analyze_pcm(source, report, params, threshold, minimum):
+        """Stream PCM in bounded blocks. Keep exact integer sums and the original
+        output window boundaries, including the last partial window."""
+        import array
+        import sys
+
+        action, duration = report["action"], report["duration_sec"]
+        fps, origin = report["frame_rate"], report["timeline_start_frame"]
+        channels, rate, count = source.getnchannels(), source.getframerate(), source.getnframes()
+
+        def blocks(size):
+            for begin in range(0, count, size):
+                finish = min(count, begin + size)
+                raw = source.readframes(finish - begin)
+                if len(raw) != (finish - begin) * channels * 2:
+                    raise OperationError("Decoder returned incomplete audio.")
+                block = array.array("h", raw)
+                if sys.byteorder != "little":
+                    block.byteswap()
+                yield begin, finish, block
+
         def db(value):
             return 20 * math.log10(max(1e-6, value))
         def windows(seconds):
             size = max(1, round(rate * seconds))
-            for begin in range(0, count, size):
-                finish = min(count, begin + size)
-                block = samples[begin * channels:finish * channels]
+            for begin, finish, block in blocks(size):
                 energy = _sum_squares(block) / len(block) / (32768.0 ** 2)
                 yield begin / rate, finish / rate, db(math.sqrt(energy))
         def interval(begin, finish):
@@ -2888,16 +2984,19 @@ class ResolveOperations:
                     "start_frame": relative_start, "end_frame": relative_end,
                     "timeline_start_frame": origin + relative_start, "timeline_end_frame": origin + relative_end}
         if action == "analyze":
-            levels, total_squares = [], 0
+            peaks, squares = [0] * channels, [0] * channels
+            for _, _, block in blocks(32768):
+                for channel in range(channels):
+                    values = block[channel::channels]
+                    peaks[channel] = max(peaks[channel], max(values), -min(values))
+                    squares[channel] += _sum_squares(values)
+            levels = []
             for channel in range(channels):
-                values = samples[channel::channels]
-                peak = max(max(values), -min(values)) / 32768.0
-                squares = _sum_squares(values)
-                total_squares += squares
-                rms = math.sqrt(squares / len(values)) / 32768.0
+                peak = peaks[channel] / 32768.0
+                rms = math.sqrt(squares[channel] / count) / 32768.0
                 levels.append({"channel": channel + 1, "peak_dbfs": round(db(peak), 2), "rms_dbfs": round(db(rms), 2), "is_clipping": peak >= 32767 / 32768})
             peak = max(level["peak_dbfs"] for level in levels)
-            rms = db(math.sqrt(total_squares / len(samples)) / 32768.0)
+            rms = db(math.sqrt(sum(squares) / (count * channels)) / 32768.0)
             report.update(peak_dbfs=peak, rms_dbfs=round(rms, 2), is_clipping=any(level["is_clipping"] for level in levels),
                           channel_levels=levels, health="warning_loud" if peak >= -0.5 else "warning_quiet" if rms <= -35 else "healthy")
         elif action in ("silence_cuts", "vad_clusters"):
@@ -2932,12 +3031,6 @@ class ResolveOperations:
                     onsets.append({"onset_sec": moment, "frame": round(moment * fps), "timeline_frame": origin + round(moment * fps)})
                 previous = level
             report.update(onsets=onsets, onsets_count=len(onsets), lead_offset_ms=lead * 1000)
-        if action == "export_slice":
-            report["wav_path"] = str(slice_path)
-            report["wav_kept_seconds"] = TEMP_OUTPUT_MAX_AGE
-        else:
-            slice_path.unlink(missing_ok=True)
-        return report
 
     def _op_change_clip_speed(self, params):
         item, info = self._resolve_one_item(params.get("item_id"), track_hint=params.get("track_index") or "video")
@@ -3091,8 +3184,8 @@ class ResolveOperations:
         for kind in ("video", "audio", "subtitle"):
             for index in range(1, int(call(timeline, "GetTrackCount", 0, kind) or 0) + 1):
                 clips = []
-                for position, item in enumerate(call(timeline, "GetItemListInTrack", [], kind, index) or [], 1):
-                    info = self._item_summary(item, kind, index, position)
+                items = call(timeline, "GetItemListInTrack", [], kind, index) or []
+                for item, info in zip(items, self._summaries(items, kind, index)):
                     # Copies have new UUIDs, but identical source ranges and properties.
                     for key in ("id", "unique_id"):
                         info.pop(key, None)
@@ -3202,35 +3295,56 @@ class ResolveOperations:
         timeline, project = self._timeline(), self._project()
         findings = []
         start, end = float(timeline.GetStartFrame()), float(timeline.GetEndFrame())
-        for track in self._timeline_snapshot(timeline)["tracks"]:
-            label = "%s%d" % (track["type"], track["index"])
-            if track["enabled"] is False:
+        # Health does not need full properties, Fusion graphs or two complete
+        # passes. Preserve finding order: track issues, then missing sources.
+        seen, missing = set(), []
+        for kind, index, items in self._tracks(timeline):
+            label = "%s%d" % (kind, index)
+            if call(timeline, "GetIsTrackEnabled", None, kind, index) is False:
                 findings.append({"type": "disabled_track", "track": label, "severity": "info"})
-            if track["locked"]:
+            if call(timeline, "GetIsTrackLocked", None, kind, index):
                 findings.append({"type": "locked_track", "track": label, "severity": "info"})
             cursor = start
-            for clip in sorted(track["clips"], key=lambda clip: clip["start"]):
-                if clip["enabled"] is False:
-                    findings.append({"type": "disabled_clip", "clip": clip["label"], "severity": "info"})
-                if clip["start"] > cursor:
-                    findings.append({"type": "gap", "track": label, "start_frame": cursor, "end_frame": clip["start"], "severity": "info"})
-                cursor = max(cursor, clip["end"])
-            if track["clips"] and cursor < end:
+            spans = []
+            check_gaps = True
+            for position, row in enumerate(self._read_fields(items, _HEALTH_FIELDS), 1):
+                clip_label = _clip_label(kind, index, position)
+                path = row["GetMediaPoolItem.FilePath"]
+                if path and path not in seen:
+                    seen.add(path)
+                    if not Path(path).exists():
+                        uid = row["GetUniqueId"]
+                        missing.append({"type": "missing_source", "item_id": str(uid) if uid else clip_label,
+                                        "path": path, "severity": "warning"})
+                left, right = row["GetStart"], row["GetEnd"]
+                if (not all(type(value) in (float, int) and math.isfinite(value) for value in (left, right))
+                        or right < left):
+                    # Incomplete ranges can hide an occupied span. Do not invent
+                    # gaps or abort unrelated health checks on other tracks.
+                    check_gaps = False
+                    findings.append({"type": "unreadable_range", "clip": clip_label, "severity": "warning",
+                                     "note": "Cannot verify gaps on this track; refresh and inspect in Resolve."})
+                    if row["GetClipEnabled"] is False:
+                        findings.append({"type": "disabled_clip", "clip": clip_label, "severity": "info"})
+                    continue
+                spans.append((left, right, row["GetClipEnabled"], clip_label))
+            for left, right, enabled, clip_label in sorted(spans, key=lambda span: span[0]):
+                if enabled is False:
+                    findings.append({"type": "disabled_clip", "clip": clip_label, "severity": "info"})
+                if check_gaps and left > cursor:
+                    findings.append({"type": "gap", "track": label, "start_frame": cursor, "end_frame": left, "severity": "info"})
+                cursor = max(cursor, right)
+            if check_gaps and spans and cursor < end:
                 findings.append({"type": "gap", "track": label, "start_frame": cursor, "end_frame": end, "severity": "info"})
-        seen = set()
-        for item, info in self._timeline_items():
-            media = call(item, "GetMediaPoolItem", None)
-            path = call(media, "GetClipProperty", "", "File Path")
-            if path and not Path(path).exists() and path not in seen:
-                findings.append({"type": "missing_source", "item_id": info["id"], "path": path, "severity": "warning"})
-                seen.add(path)
+        findings.extend(missing)
         expected_fps = params.get("expected_frame_rate")
         expected_width, expected_height = params.get("expected_width"), params.get("expected_height")
         width, height = self._project_resolution()
-        for field, actual, expected in (("frame_rate", self._project_rate(), expected_fps), ("width", width, expected_width), ("height", height, expected_height)):
+        fps = self._project_rate()
+        for field, actual, expected in (("frame_rate", fps, expected_fps), ("width", width, expected_width), ("height", height, expected_height)):
             if expected is not None and abs(float(actual) - float(expected)) > 0.01:
                 findings.append({"type": "delivery_mismatch", "field": field, "actual": actual, "expected": expected, "severity": "warning"})
-        findings.extend(self._free_limits(width, height, self._project_rate()))
+        findings.extend(self._free_limits(width, height, fps))
         return {"project": project.GetName(), "timeline": self._timeline_identity(timeline), "findings": findings,
                 "warning_count": sum(f["severity"] == "warning" for f in findings),
                 "scope": "Active timeline. Gaps/disabled tracks can be intentional. Missing-file checks may flag image-sequence patterns. Delivery settings are compared with the expectations you supply and, on Resolve Free, with Free's UHD/60 fps delivery ceiling; this does not inspect Fairlight mute automation or queued render settings."}

@@ -1,5 +1,6 @@
 """Offline diagnostics for a temporary runtime and menu installation."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -43,3 +44,15 @@ class DoctorTests(unittest.TestCase):
                 self.assertEqual(healthy.returncode, 0, healthy.stdout + healthy.stderr)
                 self.assertIn("[OK]   Workspace > Scripts Lua launcher", healthy.stdout)
                 self.assertIn("A live connection was not tested", healthy.stdout)
+
+                (home / "bridge" / "lua_transport.py").unlink()
+                config_path = home / "mcp-config.json"
+                config = json.loads(config_path.read_text(encoding="utf-8"))
+                old = profile / "previous-server.py"
+                old.touch()
+                config["mcpServers"]["resolve-ai-bridge"]["args"][0] = str(old)
+                config_path.write_text(json.dumps(config), encoding="utf-8")
+                stale = subprocess.run(command, env=env, capture_output=True, text=True, timeout=15)
+                self.assertEqual(stale.returncode, 1, stale.stderr)
+                self.assertIn("Installed transport modules: missing lua_transport.py", stale.stdout)
+                self.assertIn("MCP configuration: paths or token do not match", stale.stdout)
