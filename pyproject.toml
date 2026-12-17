@@ -13,3 +13,25 @@ dependencies = ["mcp>=1.12,<2"]
 
 [tool.setuptools]
 packages = ["bridge"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E9", "F", "N801", "N802", "N803", "N804", "N805"]
+
+[tool.ruff.lint.per-file-ignores]
+# Test doubles mirror Resolve's case-sensitive API.
+"tests/*.py" = ["N802", "N803"]
+
+[tool.ruff.format]
+line-ending = "lf"
+
+[tool.coverage.run]
+source = ["bridge", "agent", "install"]
+
+[tool.coverage.report]
+fail_under = 70
+precision = 2
+show_missing = false

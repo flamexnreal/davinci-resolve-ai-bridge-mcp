@@ -1,0 +1,37 @@
+name: Draft GitHub release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        description: Existing tested version tag on main (vX.Y.Z)
+        type: string
+permissions:
+  contents: read
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tag and generate release notes
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor "refs/tags/$TAG" HEAD
+          test "$(git show "refs/tags/$TAG:package.json" | jq -r .version)" = "${TAG#v}"
+          git show "refs/tags/$TAG:RELEASE_NOTES.md" | awk -v tag="$TAG" '
+            /^## / { found=($2==tag); next }
+            found {print}
+          ' > notes.md
+          grep -q '[^[:space:]]' notes.md
+          gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes-file notes.md --generate-notes

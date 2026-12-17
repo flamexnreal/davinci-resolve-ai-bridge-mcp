@@ -205,3 +205,12 @@ Quit MCP clients and use **Stop AI Bridge (Lua)** or **Stop AI Bridge** before u
 If the installer was killed, first verify no install or uninstall process remains, then remove the sibling `.resolve-ai-bridge.install-lock` directory and rerun installation. If the runtime is missing, the installer restores `.resolve-ai-bridge.previous` before staging again. For manual rollback, move the current runtime aside and rename `.resolve-ai-bridge.previous` to `.resolve-ai-bridge`. Retain both directories until verified. Earlier backups have timestamp suffixes. Abandoned `.stage-*` directories can be removed after recovery.
 
 The private environment is invoked through its Python executable (`python -m pip` for maintenance); generated standalone dependency scripts can retain staging paths. Stop/restart clients and the Console worker after activation. `--skip-deps` is for file/setup diagnostics, not a verified usable MCP installation. Client/menu setup failures after activation do not roll back runtime files; rerun setup. Use `python3 tools/doctor.py --offline` to avoid all Resolve calls.
+
+### Share request counts without sending a journal
+
+Run `python3 tools/request_metrics.py` from the checkout. This read-only
+diagnostic prints a JSON summary of retained Lua and Console requests.
+It excludes IDs, paths, results, arguments and error text. It sends nothing.
+Direct calls have no queue records. Counts exclude pruned records, and
+malformed files and files over 4 MiB are counted separately. If a request
+is running or its outcome is unknown, inspect Resolve before retrying.

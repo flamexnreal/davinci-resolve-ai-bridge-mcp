@@ -1,17 +1,16 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from bridge.operations import ResolveOperations, OperationError
-from fakes import Clip, Media, Project, Resolve
+from fakes import Clip, Project, Resolve
 
 class OperationTests(unittest.TestCase):
     def setUp(self):
         self.project=Project([Clip()]);self.op=ResolveOperations(lambda:Resolve(self.project));self.timeline=self.project.current
     def test_playhead_boundary(self):
-        left=self.timeline.clips[0];right=Clip(100,200);self.timeline.clips.append(right)
+        right=Clip(100,200);self.timeline.clips.append(right)
         with patch.object(self.op,'_playhead_frame',return_value=100):self.assertIs(self.op._resolve_one_item('playhead')[0],right)
     def test_disabled_clip_and_track_skipped(self):
         top=Clip(track=2);self.timeline.clips.append(top);top.enabled=False
@@ -100,7 +99,7 @@ class OperationTests(unittest.TestCase):
                 with self.assertRaisesRegex(OperationError,'needs ffmpeg'):
                     self.op._op_timeline_frame({'mode':'source'})
     def test_preview_duplicate_and_compare(self):
-        r=self.op._op_preview_timeline({});self.assertIsNot(self.project.current,self.timeline)
+        self.op._op_preview_timeline({});self.assertIsNot(self.project.current,self.timeline)
         before_id=self.timeline.GetUniqueId();after_id=self.project.current.GetUniqueId()
         self.assertTrue(self.op._op_compare_timelines({'original':before_id,'preview':after_id})['structurally_equal'])
         self.project.current.clips[0].props['ZoomX']=2

@@ -128,6 +128,8 @@ Studio can use the same menu workflow. To allow direct attach, set **Preferences
 
 ## What you can do
 
+[Tool inputs](docs/TOOLS.md) · [Contributing](https://github.com/flamexnreal/davinci-resolve-ai-bridge-mcp/blob/main/CONTRIBUTING.md)
+
 | In your edit | The bridge can help with |
 | --- | --- |
 | Find your bearings | Inspect clips, tracks, markers, media, project settings, and timeline health. |
