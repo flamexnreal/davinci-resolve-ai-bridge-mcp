@@ -284,7 +284,7 @@ class LuaProtocolTests(unittest.TestCase):
             self.assertEqual(received.count("finish_operation"), 2)
             self.assertEqual(set(blocked), {"call", "finish_operation"})
 
-    def run_worker_with_native_slots(self, maintenance_after_heartbeat=False):
+    def run_worker_with_native_slots(self, maintenance_after_heartbeat=False, owner=None):
         files = {name: (ROOT / "agent/lua" / name).read_text(encoding="utf-8")
                  for name in ("json_raw.lua", "sha256.lua", "rpc.lua")}
         files.update({"token.txt": TOKEN, "lua-agent.json": "", "lua-inbox.json": "{}"})
@@ -330,7 +330,21 @@ class LuaProtocolTests(unittest.TestCase):
                        GetProductName = function() return "DaVinci Resolve" end}
             print = function(message) messages[#messages + 1] = message end
         ''')
+        if owner:
+            self.lua.execute('fusion:SetData("ResolveAIBridge.NativeSession", "existing")')
+            if owner != "unknown":
+                marker = self.lua.eval("tostring(fusion)") if owner == "current" else "old-app"
+                self.lua.globals().fusion.data["ResolveAIBridge.NativeApp"] = marker
         self.lua.execute((ROOT / "agent/ResolveLua.lua").read_text(encoding="utf-8"))
+
+    def test_new_runtime_recovers_stale_app_marker_but_preserves_current_worker(self):
+        for owner in ("current", "unknown"):
+            with self.subTest(owner=owner):
+                self.run_worker_with_native_slots(owner=owner)
+                self.assertIn("already running", self.lua.globals().messages[1])
+                self.assertEqual(self.lua.globals().opens, 0)
+        self.run_worker_with_native_slots(owner="previous")
+        self.assertEqual(self.lua.globals().messages[1], "RESOLVE AI BRIDGE LUA READY")
 
     def test_worker_survives_a_temporarily_unavailable_native_write_slot(self):
         self.run_worker_with_native_slots()
