@@ -9,7 +9,7 @@ description = "A local MCP bridge that lets AI coding assistants view and edit t
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
-dependencies = ["mcp>=1.12,<2"]
+dependencies = ["mcp>=1.12,<3"]
 
 [tool.setuptools]
 packages = ["bridge"]
