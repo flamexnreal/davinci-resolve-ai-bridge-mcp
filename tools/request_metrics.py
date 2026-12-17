@@ -1,5 +1,6 @@
 """Summarize retained local request records without exporting project data."""
 
+import argparse
 import json
 import os
 import sys
@@ -35,12 +36,30 @@ def summarize(directory):
     }
 
 
+def prometheus(summary):
+    """Snapshot gauges for a local Prometheus textfile collector. No network listener."""
+    yield "# HELP resolve_bridge_requests Retained request records by state."
+    yield "# TYPE resolve_bridge_requests gauge"
+    for state, count in summary["counts"].items():
+        yield f'resolve_bridge_requests{{state="{state}"}} {count}'
+    yield "# HELP resolve_bridge_inspect_before_retry Running or uncertain records exist."
+    yield "# TYPE resolve_bridge_inspect_before_retry gauge"
+    yield f"resolve_bridge_inspect_before_retry {int(summary['inspect_before_retry'])}"
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prometheus", action="store_true", help="Emit local Prometheus text format")
+    args = parser.parse_args()
     home = Path(os.environ.get("RESOLVE_AI_BRIDGE_HOME") or "~/.resolve-ai-bridge").expanduser()
     directory = home / "requests"
     if not directory.is_dir():
         sys.exit("No local request journal found. Check the runtime directory.")
-    print(json.dumps(summarize(directory), sort_keys=True))
+    summary = summarize(directory)
+    if args.prometheus:
+        print("\n".join(prometheus(summary)))
+    else:
+        print(json.dumps(summary, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -214,3 +214,15 @@ It excludes IDs, paths, results, arguments and error text. It sends nothing.
 Direct calls have no queue records. Counts exclude pruned records, and
 malformed files and files over 4 MiB are counted separately. If a request
 is running or its outcome is unknown, inspect Resolve before retrying.
+
+For a shareable log, run `python3 tools/doctor.py --offline --jsonl`.
+Each JSON line reports a check name and outcome or summary counts. The
+formatter drops paths, exception messages and config details. An offline
+round trip is marked skipped. The usual doctor command stays human-readable.
+
+For local monitoring, `python3 tools/request_metrics.py --prometheus`
+prints gauges in Prometheus text format. Counts reflect retained records
+and can decrease after cleanup. A value of 1 for
+`resolve_bridge_inspect_before_retry` means a request is running or its
+outcome is unknown. Inspect the timeline before repeating an edit.
+Both commands run on demand and send no diagnostics to a server.

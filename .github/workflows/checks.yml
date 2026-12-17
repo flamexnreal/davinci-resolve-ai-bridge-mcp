@@ -1,5 +1,11 @@
 name: Checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '35 5 * * 1'
 permissions:
   contents: read
 jobs:
@@ -29,7 +35,11 @@ jobs:
           cache: npm
       - run: python -m pip install -r requirements-dev.txt
       - run: npm ci
-      - run: npm run build
+      - run: python scripts/build.py
+      - run: npm run check:unused
+      - run: npm run check:duplicates
+      - run: python -m vulture bridge agent tools scripts install.py --min-confidence 90
+      - run: python scripts/complexity.py
       - run: npm audit --audit-level=high
       - run: npx --no-install tsc --noEmit
       - run: python -m ruff check
@@ -37,4 +47,7 @@ jobs:
       - run: python scripts/check_repo.py
       - name: Run tests, measure coverage and check bundle size
         run: python scripts/quality.py
+      - name: Detect unstable tests with two additional hash seeds
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python scripts/repeat_tests.py
       - run: node tools/check-package.mjs

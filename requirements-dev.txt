@@ -5,3 +5,4 @@ lupa==2.9
 ruff==0.17.8
 pre-commit==4.3.0 ; python_version < "3.11"
 pre-commit==4.7.0 ; python_version >= "3.11"
+vulture==2.16

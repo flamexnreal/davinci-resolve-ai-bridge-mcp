@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -16,6 +17,29 @@ failures = 0
 warnings = 0
 
 
+class DiagnosticFormatter(logging.Formatter):
+    """Allow only check names and outcomes. Drop details, paths and exceptions."""
+
+    def format(self, record):
+        return json.dumps({
+            "event": "doctor.check",
+            "level": record.levelname,
+            "check": record.check,
+            "outcome": record.outcome,
+        })
+
+
+def diagnostic_logger():
+    logger = logging.Logger("bridge.doctor", logging.INFO)
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(DiagnosticFormatter())
+    logger.addHandler(handler)
+    return logger
+
+
+events = None
+
+
 def result(ok, label, detail="", warning=False):
     global failures, warnings
     if ok:
@@ -26,6 +50,10 @@ def result(ok, label, detail="", warning=False):
     else:
         prefix = "[FAIL]"
         failures += 1
+    if events is not None:
+        level = logging.INFO if ok else logging.WARNING if warning else logging.ERROR
+        events.log(level, "doctor.check", extra={"check": label, "outcome": prefix[1:-1]})
+        return
     print("%-6s %s%s" % (prefix, label, (": " + detail) if detail else ""))
 
 
@@ -147,13 +175,23 @@ def check_direct_attach():
 
 
 def main():
-    global failures, warnings
+    global failures, warnings, events
     failures = warnings = 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="Check files only; never attach or queue Resolve calls")
+    parser.add_argument("--jsonl", action="store_true", help="Print one privacy-filtered JSON event per check")
     args = parser.parse_args()
-    print("\nResolve AI Bridge doctor")
-    print("Runtime: %s\n" % HOME)
+    events = diagnostic_logger() if args.jsonl else None
+    try:
+        return run_checks(args)
+    finally:
+        events = None
+
+
+def run_checks(args):
+    if not events:
+        print("\nResolve AI Bridge doctor")
+        print("Runtime: %s\n" % HOME)
 
     result(sys.version_info >= (3, 10), "Python version", sys.version.split()[0])
     check_python_sources()
@@ -233,7 +271,10 @@ def main():
     result(console_online, "Console worker", detail, warning=True)
 
     if args.offline:
-        result(True, "Round trip to Resolve", "skipped by --offline; no native or queue calls")
+        if events:
+            events.info("doctor.check", extra={"check": "Round trip to Resolve", "outcome": "SKIP"})
+        else:
+            result(True, "Round trip to Resolve", "skipped by --offline; no native or queue calls")
     elif direct.get("ok") or console_online or lua_online:
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
@@ -255,6 +296,11 @@ def main():
             "skipped until Resolve is open and reachable",
             warning=True,
         )
+
+    if events:
+        print(json.dumps({"event": "doctor.summary", "offline": args.offline,
+                          "failures": failures, "warnings": warnings}))
+        return 1 if failures else 0
 
     print("\nSummary: %d failure(s), %d warning(s)" % (failures, warnings))
     if failures:

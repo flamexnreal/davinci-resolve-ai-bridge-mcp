@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.request_metrics import MAX_BYTES, summarize
+from tools.request_metrics import MAX_BYTES, prometheus, summarize
 
 
 class RequestMetricsTests(unittest.TestCase):
@@ -16,6 +16,10 @@ class RequestMetricsTests(unittest.TestCase):
             result = summarize(root)
             self.assertNotIn("private-value", json.dumps(result))
             self.assertTrue(result["inspect_before_retry"])
+            metrics = "\n".join(prometheus(result))
+            self.assertIn('resolve_bridge_requests{state="unknown"} 1', metrics)
+            self.assertIn("resolve_bridge_inspect_before_retry 1", metrics)
+            self.assertNotIn("private-value", metrics)
             self.assertEqual(result["counts"]["invalid"], 2)
             self.assertEqual(result["counts"]["completed"], 1)
             self.assertEqual(len(list(root.iterdir())), 6)

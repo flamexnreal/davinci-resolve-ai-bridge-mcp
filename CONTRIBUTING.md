@@ -38,3 +38,25 @@ Use the bug or enhancement form. Label documentation-only changes
 `documentation` and reproducible beginner tasks `good first issue`. Link
 deferred work in source comments as `TODO(#123)`. Follow
 [private reporting guidance](SECURITY.md) for security concerns.
+
+## Regression checks
+
+Run these from the checkout with the development environment active.
+
+```sh
+python3 scripts/build.py
+python3 scripts/complexity.py
+python3 -m vulture bridge agent tools scripts install.py --min-confidence 90
+npm run check:unused
+npm run check:duplicates
+```
+
+The build wrapper records time and size in the Actions summary. Ruff C901
+blocks new functions above 10 and increases to legacy complexity. Lower the
+matching entry in `scripts/complexity.json` when simplifying a function.
+Knip checks unused files and dependencies. jscpd limits duplicated lines to
+0.5% for blocks of at least 10 lines and 100 tokens.
+
+Weekly and manual checks run `python3 scripts/repeat_tests.py` with two
+hash seeds. Compare the logs to identify order-dependent failures. Either
+failed run fails the job. Reproduce with the failing seed before fixing it.

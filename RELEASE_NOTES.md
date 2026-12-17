@@ -1,5 +1,21 @@
 # Release Notes
 
+## v1.15.1 — Private diagnostics and stronger regression checks (2026-12-17)
+
+- Get a shareable installation report with `python3 tools/doctor.py --offline --jsonl`.
+  The report omits private paths, token values and raw errors.
+- Inspect local request counts with `python3 tools/request_metrics.py`.
+  Add `--prometheus` for text gauges. Nothing runs in the background or
+  sends diagnostics off the machine.
+- Add a generated reference for all 46 MCP tools, contributor setup,
+  coverage and complexity checks, dependency review and secret scanning.
+- Keep the existing installers, Free connection routes, editing behavior
+  and MCP inputs unchanged. No new runtime dependencies.
+
+Validation covers the automated suite, simulated Lua requests, an isolated
+offline install and package checks. This release has no new live Resolve
+or cross-platform editor validation.
+
 ## v1.15.0 — Faster timeline reads and paged overviews (2026-12-17)
 
 ### What changed
