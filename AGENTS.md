@@ -42,3 +42,10 @@ Run the doctor check after changes. Keep README.md and documentation in agreemen
 - Do not overwrite malformed client configs. Back up valid configs before atomic merges.
 - Run `python3 -m unittest discover -s tests -v` and `node tools/check-package.mjs` for relevant changes, plus the doctor after installation.
 - Follow docs/RELEASING.md when publishing is explicitly requested. Do not choose a release tag/version on behalf of a maintainer who is handling that separately.
+
+## Development checks
+
+- Follow [the contributor guide](CONTRIBUTING.md). Run `npm ci` and `npm run build` for the website.
+- Use snake_case for Python functions and arguments and PascalCase for classes. Mirror Resolve's exact native names in test doubles. Match existing MCP names and preserve optional arguments.
+- Keep development dependencies out of requirements.txt. Regenerate [the MCP reference](docs/TOOLS.md) with `python3 scripts/tool_reference.py` after schema changes.
+- Run `python3 scripts/check_repo.py` and `python3 scripts/tool_reference.py --check`. CI checks these instructions, links, imports, tool names and inputs.

@@ -1,0 +1,11 @@
+name: Suggest a feature
+description: Describe an editing or setup workflow
+labels: [enhancement]
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What would you like to do in Resolve?
+      description: Include your edition, the current workaround and how you would check the result.
+    validations:
+      required: true

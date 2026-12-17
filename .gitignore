@@ -22,3 +22,17 @@ dist-web/
 .idea/
 .vscode/
 *.swp
+
+# Local secrets and development reports
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.npmrc
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.ruff_cache/
+.pytest_cache/

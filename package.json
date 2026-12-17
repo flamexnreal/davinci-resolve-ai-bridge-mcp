@@ -1,6 +1,6 @@
 {
   "name": "davinci-resolve-ai-bridge-mcp",
-  "version": "1.15.0",
+  "version": "1.15.1",
   "description": "A local MCP bridge that lets AI coding assistants (Antigravity, Claude, Cursor, Codex) view and edit the project open in DaVinci Resolve",
   "type": "module",
   "bin": {
@@ -25,7 +25,9 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "python3 -m unittest discover -s tests -v"
+    "test": "python3 -m unittest discover -s tests -v",
+    "check:unused": "knip",
+    "check:duplicates": "jscpd --min-tokens 100 --min-lines 10 --threshold 0.5 --reporters console bridge tools src agent scripts bin install.py"
   },
   "keywords": [
     "mcp",
@@ -53,14 +55,14 @@
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "5.1.1",
+    "framer-motion": "^12.42.2",
+    "jscpd": "5.4.4",
+    "knip": "6.56.2",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3",
     "vite": "7.3.8",
-    "vite-plugin-singlefile": "2.3.0",
-    "clsx": "2.1.1",
-    "framer-motion": "^12.42.2",
-    "react": "19.2.6",
-    "react-dom": "19.2.6",
-    "tailwind-merge": "3.4.0"
+    "vite-plugin-singlefile": "2.3.0"
   }
 }

@@ -1,0 +1,19 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: Python correctness and naming
+        language: system
+        entry: python -m ruff check
+        types: [python]
+      - id: ruff-format
+        name: Check formatting of development scripts
+        language: system
+        entry: python -m ruff format --check
+        files: ^scripts/.*\.py$
+      - id: repository-checks
+        name: File size, debt references and import boundaries
+        language: system
+        entry: python scripts/check_repo.py
+        pass_filenames: false
+        always_run: true

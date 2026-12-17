@@ -1,0 +1,13 @@
+{
+  "name": "Resolve Bridge offline development",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "24" },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "postCreateCommand": "python -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt && npm ci",
+  "remoteEnv": {
+    "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:PATH}",
+    "RESOLVE_AI_BRIDGE_HOME": "${containerWorkspaceFolder}/.resolve-ai-bridge"
+  }
+}

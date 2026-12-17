@@ -1,0 +1,26 @@
+name: Report a bug
+description: Reproduce a setup, connection or editing failure
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove tokens, private paths, project names and media before sharing. Report security issues privately.
+  - type: input
+    id: environment
+    attributes:
+      label: Resolve edition and build, OS, bridge version and AI client
+      placeholder: Free 21.1.2, macOS, v1.15.0, Codex
+    validations:
+      required: true
+  - type: dropdown
+    id: route
+    attributes:
+      label: Connection
+      options: [Lua, Python, Direct, Unknown]
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps on a disposable timeline
+      description: Include expected and actual results. Avoid retrying an edit after a timeout.
+    validations:
+      required: true

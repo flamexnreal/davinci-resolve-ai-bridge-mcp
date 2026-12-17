@@ -12,3 +12,12 @@ Publishing is a separate maintainer action. Local tests, installation and packag
 8. Verify the public GitHub tag/release and `npm view davinci-resolve-ai-bridge-mcp version`. Confirm a fresh npm download contains requirements.txt and that the installed `--serve` command starts an MCP server, not the installer.
 
 Do not represent source decoding as the processed Resolve viewer/Fairlight mix. Do not claim Studio-only AI features or broad live-platform validation based solely on mocks.
+
+## Optional release draft
+
+After testing and pushing an annotated tag, run **Draft GitHub release**
+from the Actions tab on main with the tag as input. It checks the tag's
+ancestry and package version, extracts its release notes and appends GitHub's
+generated change list. Review the draft for duplication and validation limits
+before publishing it. Skip this path if the release already exists. npm
+publication still requires the separate authenticated step above.

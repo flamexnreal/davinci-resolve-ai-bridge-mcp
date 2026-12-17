@@ -1,0 +1,98 @@
+{
+  "agent/ResolveConsole.py:_loop": [
+    15
+  ],
+  "agent/ResolveConsole.py:_process": [
+    17
+  ],
+  "agent/ResolveConsole.py:start_bridge": [
+    11
+  ],
+  "bridge/lifecycle.py:prune_runtime": [
+    12
+  ],
+  "bridge/lua_transport.py:call": [
+    17
+  ],
+  "bridge/operations.py:_analyze_pcm": [
+    25
+  ],
+  "bridge/operations.py:_apply_transform": [
+    19
+  ],
+  "bridge/operations.py:_build_ease_func": [
+    15
+  ],
+  "bridge/operations.py:_delete_timeline_items": [
+    14
+  ],
+  "bridge/operations.py:_find_media_items": [
+    11
+  ],
+  "bridge/operations.py:_find_timeline_items": [
+    13
+  ],
+  "bridge/operations.py:_image_dimensions": [
+    13
+  ],
+  "bridge/operations.py:_op_add_image": [
+    19
+  ],
+  "bridge/operations.py:_op_animate_color_fx": [
+    15
+  ],
+  "bridge/operations.py:_op_animate_zoom": [
+    14
+  ],
+  "bridge/operations.py:_op_append_media": [
+    27
+  ],
+  "bridge/operations.py:_op_apply_blur_effect": [
+    11
+  ],
+  "bridge/operations.py:_op_apply_silence_cuts": [
+    33
+  ],
+  "bridge/operations.py:_op_change_clip_speed": [
+    30
+  ],
+  "bridge/operations.py:_op_project_health": [
+    15
+  ],
+  "bridge/operations.py:_op_split_clip": [
+    23
+  ],
+  "bridge/operations.py:_op_timeline_audio": [
+    21
+  ],
+  "bridge/operations.py:_op_timeline_frame": [
+    20
+  ],
+  "bridge/operations.py:_set_title_text": [
+    11
+  ],
+  "bridge/operations.py:ease_fn": [
+    14
+  ],
+  "bridge/operations.py:fusion_rebuild": [
+    21
+  ],
+  "install.py:_merge_mcp_config": [
+    15
+  ],
+  "install.py:_stage_runtime": [
+    15
+  ],
+  "install.py:auto_configure_clients": [
+    31
+  ],
+  "install.py:main": [
+    18
+  ],
+  "scripts/check_repo.py:check": [
+    19
+  ],
+  "tools/doctor.py:run_checks": [
+    16
+  ]
+}
