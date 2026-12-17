@@ -48,6 +48,7 @@ class LuaClient:
         self.transaction = None
         self.failed = False
         self.methods = set()
+        self.supports_read_fields = False
 
     def request(self, operation, arguments=None):
         if self.failed and operation != "finish_operation":
@@ -142,7 +143,33 @@ class LuaClient:
         if not isinstance(result, dict) or not result.get("connected") or not result.get("session"):
             raise _WireFailure("Lua worker returned no usable session.")
         self.session = result["session"]
+        self.supports_read_fields = result.get("read_fields_v1") is True
         return result
+
+    def read_fields(self, items, fields):
+        """Bound reads to this live operation. Never replay an invalid batch."""
+        keys = list(fields)
+        for start in range(0, len(items), 32):
+            batch = items[start:start + 32]
+            if not all(isinstance(item, _Proxy) and item._connection is self for item in batch):
+                raise _WireFailure("Read batch contains an invalid or foreign Resolve handle.")
+            reply = self.request("read_fields", {"targets": [item._target for item in batch], "fields": keys})
+            rows = reply.get("rows") if isinstance(reply, dict) else None
+            if not isinstance(rows, list) or len(rows) != len(batch):
+                raise _WireFailure("Invalid Lua read batch size; cannot use incomplete data.")
+            result = []
+            for row in rows:
+                if not isinstance(row, list) or len(row) != len(keys):
+                    raise _WireFailure("Invalid Lua read batch fields; cannot use incomplete data.")
+                values = {}
+                for key, value in zip(keys, row):
+                    if isinstance(value, dict) and len(value) == 1 and value.get("unavailable") is True:
+                        value = fields[key]
+                    elif value is not None and not isinstance(value, (bool, int, float, str)):
+                        raise _WireFailure("Unexpected object in Lua scalar read batch.")
+                    values[key] = value
+                result.append(values)
+            yield from result
 
 
 class _Proxy:
@@ -186,6 +213,10 @@ def _probe_once(home=None):
             raw = stream.readline(65537)
         if len(raw) > 65536:
             raise ValueError("oversized heartbeat")
+        if raw.strip() == b"{}":
+            # A complete, unused slot created by the installer, not an
+            # in-progress signed heartbeat. Empty / partial lines still retry.
+            return {"connected": False, "reason": "Lua worker is not running (unused slot)."}
         envelope = json.loads(raw)
         payload = envelope["payload"]
         expected = hmac.new(token.encode(), payload.encode(), hashlib.sha256).hexdigest()
@@ -197,6 +228,8 @@ def _probe_once(home=None):
             raise ValueError("Lua worker is not running or its heartbeat is stale")
         result.update(connected=True, heartbeat_age_seconds=round(max(0, age), 2))
         return result
+    except FileNotFoundError as exc:
+        return {"connected": False, "reason": "Lua worker is not running: %s" % exc}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return {"connected": False, "reason": str(exc)}
 
@@ -273,7 +306,10 @@ def call(operation, params=None, timeout=30):
             release_lease = True
             raise
         release_lease = True
-        ops = ResolveOperations(lambda: _Proxy(connection, "resolve"), transport="lua")
+        # An older resident worker has no capability flag. Keep its original
+        # single-getter path; never guess by retrying after a failed dispatch.
+        ops = ResolveOperations(lambda: _Proxy(connection, "resolve"), transport="lua",
+                                read_many=connection.read_fields if connection.supports_read_fields else None)
         context = ops.queue_context()
         if operation not in QUEUE_READ_ONLY and _observed != {"session": connection.session, "context": context}:
             raise client.BridgeCallError("Inspect resolve_status or timeline_overview in this client before editing; Lua session/context changed.")

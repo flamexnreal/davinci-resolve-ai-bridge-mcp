@@ -169,6 +169,23 @@ Studio can use the same menu workflow. To allow direct attach, set **Preferences
 
 <br>
 
+### Inspect a large timeline in pages
+
+Call `timeline_overview(max_items=100, offset=0)`, then pass each `next_offset` as
+the new `offset` until it is `null`. Each page includes `total_clips`, all tracks
+and markers, and only the selected clip summaries. Without `offset` the original
+response shape and 500-clip default are unchanged. Restart at zero after an edit;
+use unique IDs rather than positional labels. The existing 2,000-entry per-list
+Lua safety limit still applies when Resolve returns a track's item list.
+
+The updated Lua worker reads compatible metadata in small batches. Older Lua
+workers still use individual reads. Restart the bridge after updating for the
+faster path. No Studio license or new runtime dependency is required.
+
+When appending from the media pool, pass IDs from `list_media` in the desired
+order. Repeated IDs repeat the requested clip. Ambiguous names and missing IDs
+stop the operation before the bridge appends anything.
+
 ### Motion graphics with Remotion
 
 For custom typography, lower thirds, or animated callouts, your AI can create a Remotion video and import it with `append_media`. Remotion is a separate, optional toolchain; it isn't bundled into the bridge's Python runtime.

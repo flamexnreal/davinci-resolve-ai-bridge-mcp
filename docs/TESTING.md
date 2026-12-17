@@ -37,6 +37,25 @@ outcomes. Transport regressions ensure pinned direct mode never dispatches to
 a worker or reports one as its active route. These checks use temporary runtimes
 and simulated Resolve objects.
 
+## Measuring timeline reads offline
+
+Install the optional test dependency `lupa` (with `lupa.luajit21`) in your
+development environment, not in Resolve. From the checkout under test run:
+
+```sh
+python3 tests/benchmark_reads.py --clips 50 --runs 5
+```
+
+Use the same script, interpreter, dependencies, clip count and machine for both
+revisions. When testing an older checkout, invoke the updated script by absolute
+path while in that checkout. Compare `result_sha256` first, then `rpcs` and
+`median_ms`. The fixture exercises the Python MCP wrappers, on-disk signed
+requests and Lua handler with synthetic Resolve objects. There is one warmup.
+It excludes native editor calls and polling latency; it is not a live speedup.
+For integration, compare a full overview with concatenated pages on an unchanged
+scratch timeline. Verify an older worker still accepts ordinary reads, restart
+the updated menu worker, and check mixed video, audio, subtitle and Fusion clips.
+
 ## Shell installer regressions
 
 `tests/test_bootstrap.py` runs the actual `install.ps1` and `install.sh` against temporary ZIP/tar fixtures and a harmless Python installer. It covers the current archive folder name, renamed folders, Python/downloader fallbacks, argument forwarding, invalid archives, failed downloads, nonzero installer exits, and temporary-file cleanup. PowerShell also checks the documented `Invoke-Expression` route and restores the caller's working folder. Downloads are mocked; extraction and Python execution are real. No Resolve files or client settings are changed.

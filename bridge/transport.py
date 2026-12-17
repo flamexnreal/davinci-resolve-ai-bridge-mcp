@@ -22,7 +22,6 @@ Set ``RESOLVE_AI_BRIDGE_MODE`` to ``direct``, ``console``, ``lua`` or ``auto``
 """
 
 import os
-import time
 
 from bridge import client, direct, lua_transport
 from bridge.operations import OperationError, ResolveOperations
@@ -30,7 +29,7 @@ from bridge.operations import OperationError, ResolveOperations
 
 RETRY_SECONDS = 30.0
 
-_state = {"ops": None, "last_probe": 0.0}
+_state = {"ops": None}
 
 
 def mode():
@@ -55,15 +54,9 @@ def direct_operations(force=False):
     if _state["ops"] is not None:
         return _state["ops"] if direct.attach() is not None else None
 
-    outcome = direct.probe()
+    outcome = direct.probe(force=force, retry_after=RETRY_SECONDS)
     if not outcome.get("loadable"):
-        elapsed = time.monotonic() - _state["last_probe"]
-        if not force and _state["last_probe"] and elapsed < RETRY_SECONDS:
-            return None
-        _state["last_probe"] = time.monotonic()
-        outcome = direct.probe(force=True)
-        if not outcome.get("loadable"):
-            return None
+        return None
 
     if direct.attach() is None:
         return None
@@ -76,7 +69,7 @@ def describe():
     selected_mode = mode()
     lua = lua_transport.probe()
     use_lua = selected_mode == "lua" or (selected_mode == "auto" and lua.get("connected"))
-    probe = direct.probe() if selected_mode not in ("console", "queue", "lua") and not use_lua else {
+    probe = direct.probe(retry_after=RETRY_SECONDS) if selected_mode not in ("console", "queue", "lua") and not use_lua else {
         "ok": False,
         "loadable": False,
         "reason": ("Auto mode selected the running Lua worker." if selected_mode == "auto" else

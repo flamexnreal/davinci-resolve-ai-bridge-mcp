@@ -67,8 +67,12 @@ def copy_runtime(runtime_home=None):
         atomic_json(HOME / name, {})
     for source in [HOME / "ResolveConsole.py", * (HOME / "bridge").glob("*.py")]:
         compile(source.read_text(encoding="utf-8"), str(source), "exec")
-    for name in ("operations.py", "server.py", "client.py", "transport.py", "lifecycle.py"):
-        if not (HOME / "bridge" / name).is_file():
+    # Check both worker routes even when dependency installation is skipped.
+    required = ("bridge/__init__.py", "bridge/operations.py", "bridge/server.py", "bridge/client.py",
+                "bridge/transport.py", "bridge/direct.py", "bridge/lifecycle.py", "bridge/lua_transport.py",
+                "lua/rpc.lua", "lua/json_raw.lua", "lua/sha256.lua")
+    for name in required:
+        if not (HOME / name).is_file():
             fail("Incomplete staged runtime: " + name)
 
 
@@ -718,7 +722,7 @@ def main():
     if launcher_paths:
         print("\n        GLOBAL LAUNCHER INSTALLED: %s" % launcher_paths[0])
         print("        In any client, you can use zero-path command:")
-        print('          {"mcpServers": {"resolve-ai-bridge": {"command": "resolve-ai-bridge"}}}')
+        print('          {"mcpServers": {"resolve-ai-bridge": {"command": "resolve-ai-bridge", "args": ["--serve"]}}}')
 
     print("\n        PORTABLE ZERO-PATH SNIPPET (No username or home folder editing needed):")
     print("        macOS / Linux:")

@@ -1,5 +1,22 @@
 # Release Notes
 
+## Unreleased
+
+- Batch bounded, read-only metadata requests on updated Lua workers. Older Lua,
+  Python Console and direct attach keep their individual getter path.
+- Add optional `timeline_overview` pagination. Preserve the original response
+  when `offset` is omitted. Health checks inspect each track once and flag
+  unreadable ranges instead of inventing gaps. Playhead reads start at the
+  highest eligible track.
+- Respect `append_media` ID order and repetitions. Reject ambiguous names and
+  missing IDs before appending.
+- Stream source audio analysis in bounded chunks and validate decoded length.
+  Avoid redundant failed native probes and unnecessary waits for missing workers.
+- Validate the complete transport payload during staging and catch stale paths
+  in offline diagnostics. Correct the server launcher example.
+
+These changes require live testing in Resolve before release.
+
 ## v1.14.5 — Audio cleanup, marker frames, and pinned installers (2026-11-24)
 
 ### Fixed

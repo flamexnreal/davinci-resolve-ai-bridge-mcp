@@ -20,7 +20,7 @@ Before analyzing audio, generating subtitles/captions, rendering motion graphics
 ## Required Workflow
 
 1. Call `resolve_status` before every editing session. On Free 21.1+, choose Workspace > Scripts > Resolve AI Bridge > Start AI Bridge (Lua) once per session. The native-file Lua connector is verified on macOS Free 21.1.2.10; Python runs in the external MCP process. On Python-enabled builds use Start AI Bridge or the portable Py3 fallback. Use Stop AI Bridge (Lua) for the Lua worker. Refresh the MCP server after updating.
-2. Call `timeline_overview` before proposing an edit.
+2. Call `timeline_overview` before proposing an edit. For long timelines, pass `offset=0` and follow `next_offset` until null. Restart after edits and prefer stable unique IDs.
 3. Summarize what is open and identify ambiguities.
 4. State a short plan before changing the timeline.
 5. Prefer the stable `id` from the latest overview. Positional `label` values such as `V1.2` can change after edits. Duplicates and rebuilt clips have new IDs. Do not target a repeated name.

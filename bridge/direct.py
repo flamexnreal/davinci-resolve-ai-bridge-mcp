@@ -22,6 +22,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -37,7 +38,7 @@ LINUX_LIBS = (
     "/home/resolve/libs/Fusion/fusionscript.so",
 )
 
-_cache = {"module": None, "resolve": None, "reason": None, "probed": None}
+_cache = {"module": None, "resolve": None, "reason": None, "probed": None, "probed_at": 0.0}
 
 
 def library_candidates():
@@ -171,15 +172,19 @@ PROBE_SOURCE = (
 )
 
 
-def probe(timeout=20.0, force=False):
+def probe(timeout=20.0, force=False, *, retry_after=None):
     """Test direct attach in a short-lived subprocess before trusting it here.
 
     Loading a native module built for a different Python can abort the whole
     process. The MCP server must survive that, so the first attempt happens
     somewhere disposable.
     """
-    if _cache["probed"] is not None and not force:
-        return _cache["probed"]
+    cached = _cache["probed"]
+    if cached is not None and not force:
+        # A successful import already proved ABI compatibility. Only failed
+        # probes expire. Record the retry window *after* a slow probe ends.
+        if cached.get("loadable") or retry_after is None or time.monotonic() - _cache["probed_at"] < retry_after:
+            return cached
     command = [sys.executable, "-c", PROBE_SOURCE % str(ROOT)]
     try:
         finished = subprocess.run(
@@ -203,7 +208,7 @@ def probe(timeout=20.0, force=False):
         }
     else:
         payload = (finished.stdout or "").strip()
-        if finished.returncode != 0 and not payload:
+        if finished.returncode != 0:
             detail = (finished.stderr or "").strip().splitlines()
             outcome = {
                 "ok": False,
@@ -214,6 +219,8 @@ def probe(timeout=20.0, force=False):
         else:
             try:
                 outcome = json.loads(payload)
+                if not isinstance(outcome, dict) or not isinstance(outcome.get("loadable"), bool):
+                    raise ValueError("invalid probe result")
             except ValueError:
                 outcome = {
                     "ok": False,
@@ -221,9 +228,10 @@ def probe(timeout=20.0, force=False):
                     "reason": "The direct attach probe returned unreadable output.",
                 }
     _cache["probed"] = outcome
+    _cache["probed_at"] = time.monotonic()
     return outcome
 
 
 def reset():
     """Forget cached state so the next call re-probes and re-attaches."""
-    _cache.update({"module": None, "resolve": None, "reason": None, "probed": None})
+    _cache.update({"module": None, "resolve": None, "reason": None, "probed": None, "probed_at": 0.0})
