@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 
-AGENT_VERSION = "1.14.5"
+AGENT_VERSION = "1.15.0"
 PROTOCOL_VERSION = 2
 
 IMAGE_SUFFIXES = {
