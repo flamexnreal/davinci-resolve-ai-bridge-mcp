@@ -1,0 +1,4 @@
+# Match Ruff on Windows even when Git checks out CRLF by default.
+scripts/*.py text eol=lf
+tests/test_request_metrics.py text eol=lf
+tools/request_metrics.py text eol=lf
